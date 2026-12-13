@@ -1,13 +1,7 @@
-#![allow(
-    dead_code,
-    reason = "what's left of the old nom parser is deleted in section 8"
-)]
-
 mod create_request;
 mod create_variable;
 mod delete_requests;
 mod delete_variables;
-mod error;
 mod lex;
 mod print_environments;
 mod print_requests;

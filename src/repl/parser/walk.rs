@@ -2,11 +2,6 @@
 //! recorded and the walk keeps going, so execution can report them and
 //! completion can ignore them.
 
-#![allow(
-    dead_code,
-    reason = "execution and completion switch over in sections 6 and 7"
-)]
-
 use super::lex::{lex, Token};
 use super::spec::{self, CommandSpec};
 use super::{ArgKey, CommandKind, OptKey};

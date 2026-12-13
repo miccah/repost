@@ -2,8 +2,8 @@
 //! execution and partial results for completion. Review changes with
 //! `cargo insta review`.
 //!
-//! The same inputs run through the old nom parser and the walker, so the
-//! two can be compared until the old one is gone.
+//! `parse_errors` goes through `parse_command`, so it includes each
+//! command's own checks. The `walk_*` snapshots show the walker alone.
 
 use super::parse_command;
 use super::walk;

@@ -64,12 +64,6 @@ pub(crate) enum ParseErrorKind {
     UnterminatedQuote,
     /// The value parsed but isn't valid. Holds what was expected.
     InvalidValue(&'static str),
-    /// Something the old nom parser can't explain any better.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "deleted with the nom parser in section 8")
-    )]
-    Unexpected,
 }
 
 impl ParseError {
@@ -109,8 +103,6 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidValue(expected) => {
                 write!(f, "invalid value '{word}', expected {expected}")
             }
-            ParseErrorKind::Unexpected if word.is_empty() => write!(f, "unexpected end of line"),
-            ParseErrorKind::Unexpected => write!(f, "can't parse '{word}'"),
         }
     }
 }
@@ -147,7 +139,5 @@ mod test {
             msg(InvalidValue("KEY: VALUE"), "foo"),
             "invalid value 'foo', expected KEY: VALUE"
         );
-        assert_eq!(msg(Unexpected, "-H"), "can't parse '-H'");
-        assert_eq!(msg(Unexpected, ""), "unexpected end of line");
     }
 }
