@@ -51,6 +51,27 @@ def scrub(src):
     return LEX.sub(lambda m: '""' if m.group(0)[0] in "\"'" else " ", src)
 
 
+TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
+
+
+def strip_test_mods(text):
+    """Drop inline `#[cfg(test)] mod x { .. }` bodies from scrubbed text.
+
+    Their `super::` paths are relative to the inline module, which `resolve`
+    doesn't model, and test imports aren't architecture anyway.
+    """
+    out, pos = "", 0
+    for m in TEST_MOD.finditer(text):
+        if m.start() < pos:
+            continue
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += (text[i] == "{") - (text[i] == "}")
+            i += 1
+        out, pos = out + text[pos:m.start()], i
+    return out + text[pos:]
+
+
 class Module:
     def __init__(self, file, segs, parent, root_label):
         self.file, self.segs, self.parent = file, segs, parent
@@ -85,7 +106,7 @@ def load(file, segs, parent, label, mods):
     if rel in mods:
         return mods[rel]
     m = mods[rel] = Module(rel, segs, parent, label)
-    m.text = scrub(file.read_text(errors="replace"))
+    m.text = strip_test_mods(scrub(file.read_text(errors="replace")))
     owns_dir = parent is None or file.name == "mod.rs"
     d = file.parent if owns_dir else file.parent / file.stem
     for name in MOD.findall(m.text):
