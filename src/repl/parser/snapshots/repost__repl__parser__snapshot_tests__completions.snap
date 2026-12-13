@@ -57,15 +57,15 @@ source: src/repl/parser/snapshot_tests.rs
   => Err(unexpected argument 'baz')
 
 "create variable foo "
-  => Some(("", Arg(Unknown)))
+  => Some(("", Arg(EnvVal)))
      Some(CreateVariableBuilder(CreateVariableBuilder { name: Some("foo"), env_vals: [], is_secret: None }))
 
 "create variable foo prod="
-  => Some(("prod=", Arg(Unknown)))
+  => Some(("prod=", Arg(EnvVal)))
      Some(CreateVariableBuilder(CreateVariableBuilder { name: Some("foo"), env_vals: [], is_secret: None }))
 
 "print requests "
-  => Some(("", Arg(Unknown)))
+  => Some(("", Arg(Filter)))
      Some(PrintRequestsBuilder(PrintRequestsBuilder { filters: [] }))
 
 "set environment "

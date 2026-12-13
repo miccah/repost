@@ -40,13 +40,16 @@ pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
 pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
 
 macro_rules! commands {
+    (@rest) => { None };
+    (@rest $rest:ident) => { Some(ArgKey::$rest) };
     ($(
         $kind:ident($builder:ident) {
             words: [$( $word:ident ),+],
             help: $help:expr,
             args: [$( $arg:ident ),*],
             opts: [$( $opt:ident ),*],
-            flags: [$( $flag:ident ),*] $(,)?
+            flags: [$( $flag:ident ),*],
+            rest: [$( $rest:ident )?] $(,)?
         }
     ),+ $(,)?) => {
         #[derive(Debug, PartialEq, Clone)]
@@ -72,6 +75,7 @@ macro_rules! commands {
                     args: &[$( ArgKey::$arg, )*],
                     opts: &[$( OptKey::$opt, )*],
                     flags: &[$( OptKey::$flag, )*],
+                    rest: commands!(@rest $( $rest )?),
                 },
             )+
             CommandSpec {
@@ -81,6 +85,7 @@ macro_rules! commands {
                 args: &[],
                 opts: &[],
                 flags: &[],
+                rest: None,
             },
         ];
 
@@ -318,6 +323,7 @@ commands!(
         args: [Name, Url],
         opts: [Header, Method],
         flags: [],
+        rest: [],
     },
     CreateVariable(CreateVariableBuilder) {
         words: [Create, Variable],
@@ -325,6 +331,7 @@ commands!(
         args: [Name],
         opts: [],
         flags: [Secret],
+        rest: [EnvVal],
     },
     PrintRequests(PrintRequestsBuilder) {
         words: [Print, Requests],
@@ -332,6 +339,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Filter],
     },
     PrintVariables(PrintVariablesBuilder) {
         words: [Print, Variables],
@@ -339,6 +347,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Filter],
     },
     PrintEnvironments(PrintEnvironmentsBuilder) {
         words: [Print, Environments],
@@ -346,6 +355,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Filter],
     },
     PrintWorkspaces(PrintWorkspacesBuilder) {
         words: [Print, Workspaces],
@@ -353,6 +363,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Filter],
     },
     SetEnvironment(SetEnvironmentBuilder) {
         words: [Set, Environment],
@@ -360,6 +371,7 @@ commands!(
         args: [Name],
         opts: [],
         flags: [],
+        rest: [],
     },
     SetWorkspace(SetWorkspaceBuilder) {
         words: [Set, Workspace],
@@ -367,6 +379,7 @@ commands!(
         args: [Name],
         opts: [],
         flags: [],
+        rest: [],
     },
     DeleteRequests(DeleteRequestsBuilder) {
         words: [Delete, Requests],
@@ -374,6 +387,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Name],
     },
     DeleteVariables(DeleteVariablesBuilder) {
         words: [Delete, Variables],
@@ -381,6 +395,7 @@ commands!(
         args: [],
         opts: [],
         flags: [],
+        rest: [Name],
     },
 );
 
@@ -415,11 +430,14 @@ opt_keys!(
     Secret => ["--secret", "-s"],
 );
 
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub(super) enum ArgKey {
+    /// An argument the command doesn't take.
     Unknown,
     Name,
     Url,
+    EnvVal,
+    Filter,
 }
 
 impl ArgKey {
@@ -429,6 +447,8 @@ impl ArgKey {
             Self::Unknown => "<arg>",
             Self::Name => "<name>",
             Self::Url => "<url>",
+            Self::EnvVal => "<env>=<value>",
+            Self::Filter => "<filter>",
         }
     }
 }
@@ -601,9 +621,9 @@ where
     let mut arg_key = || match spec.args.get(arg_count) {
         Some(key) => {
             arg_count += 1;
-            key.clone()
+            *key
         }
-        _ => ArgKey::Unknown,
+        _ => spec.rest.unwrap_or(ArgKey::Unknown),
     };
     'main: loop {
         input = strip_leading_space(input);

@@ -15,7 +15,7 @@ pub(crate) struct DeleteVariablesBuilder {
 impl CmdLineBuilder for DeleteVariablesBuilder {
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
-            ArgKey::Unknown => {
+            ArgKey::Name => {
                 self.name_or_ids.push(arg.into());
                 Ok(())
             }

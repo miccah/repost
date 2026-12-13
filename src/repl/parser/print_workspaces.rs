@@ -14,7 +14,7 @@ pub(crate) struct PrintWorkspacesBuilder {
 impl CmdLineBuilder for PrintWorkspacesBuilder {
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
-            ArgKey::Unknown => {
+            ArgKey::Filter => {
                 self.filters.push(arg.into());
                 Ok(())
             }

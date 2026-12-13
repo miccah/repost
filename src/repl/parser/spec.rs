@@ -18,4 +18,7 @@ pub(super) struct CommandSpec {
     pub(super) opts: &'static [OptKey],
     /// Options without a value.
     pub(super) flags: &'static [OptKey],
+    /// What any arguments after `args` are, or `None` if there can't be
+    /// any.
+    pub(super) rest: Option<ArgKey>,
 }

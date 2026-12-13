@@ -15,7 +15,7 @@ pub(crate) struct DeleteRequestsBuilder {
 impl CmdLineBuilder for DeleteRequestsBuilder {
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
-            ArgKey::Unknown => {
+            ArgKey::Name => {
                 self.names.push(arg.into());
                 Ok(())
             }

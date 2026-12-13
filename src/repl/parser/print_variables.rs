@@ -15,7 +15,7 @@ pub(crate) struct PrintVariablesBuilder {
 impl CmdLineBuilder for PrintVariablesBuilder {
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
-            ArgKey::Unknown => {
+            ArgKey::Filter => {
                 self.filters.push(arg.into());
                 Ok(())
             }

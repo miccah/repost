@@ -1,7 +1,7 @@
 use super::error::{NomError, NomErrorKind};
 use super::{invalid, missing, ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
-use crate::error::{Error, ParseError, ParseErrorKind};
+use crate::error::Error;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct CreateVariable {
@@ -24,7 +24,7 @@ impl CmdLineBuilder for CreateVariableBuilder {
                 self.name = Some(arg.into());
                 Ok(())
             }
-            ArgKey::Unknown => {
+            ArgKey::EnvVal => {
                 self.env_vals.push(arg.into());
                 Ok(())
             }
@@ -60,7 +60,7 @@ impl TryFrom<CreateVariableBuilder> for CreateVariable {
             return Err(missing(ArgKey::Name));
         };
         if builder.env_vals.is_empty() {
-            return Err(ParseError::new(ParseErrorKind::MissingArg("<env>=<value>"), "").into());
+            return Err(missing(ArgKey::EnvVal));
         }
         Ok(CreateVariable {
             name,
