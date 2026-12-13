@@ -7,6 +7,8 @@ mod print_environments;
 mod print_requests;
 mod print_variables;
 mod print_workspaces;
+#[cfg(test)]
+mod prop_tests;
 mod set_environment;
 mod set_workspace;
 #[cfg(test)]
