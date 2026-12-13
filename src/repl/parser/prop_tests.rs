@@ -74,3 +74,35 @@ proptest! {
         prop_assert_eq!(values, words);
     }
 }
+
+proptest! {
+    #[test]
+    fn walk_never_panics(input in "\\PC{0,40}") {
+        let _ = super::walk::parse(&input);
+    }
+
+    #[test]
+    fn walk_valid_lines_have_no_errors(line in create_request_line()) {
+        let p = super::walk::parse(&line);
+        prop_assert_eq!(p.errors, vec![], "{:?}", line);
+        prop_assert_eq!(p.matches.args.len(), 2, "{:?}", line);
+    }
+
+    #[test]
+    fn walk_every_prefix_has_a_cursor(line in create_request_line()) {
+        for (end, _) in line.char_indices().chain([(line.len(), ' ')]) {
+            let prefix = &line[..end];
+            prop_assert!(super::walk::parse(prefix).cursor.is_some(), "{:?}", prefix);
+        }
+    }
+
+    #[test]
+    fn walk_error_spans_are_in_the_line(input in "[a-z '\"=-]{0,30}") {
+        let line = format!("create request {input}");
+        for err in super::walk::parse(&line).errors {
+            if let Some(span) = err.span {
+                prop_assert!(line.get(span.clone()).is_some(), "{:?} {:?}", line, span);
+            }
+        }
+    }
+}

@@ -1,0 +1,44 @@
+---
+source: src/repl/parser/snapshot_tests.rs
+---
+""
+  => Err(missing command, expected one of: create, print, set, delete, help)
+
+"foo"
+  => Err(unknown command 'foo', expected one of: create, print, set, delete, help)
+
+"create"
+  => Err(missing command, expected one of: request, variable)
+
+"create foo"
+  => Err(unknown command 'foo', expected one of: request, variable)
+
+"create request"
+  => Ok(Some(CreateRequest) Matches { args: [], opts: [], flags: [] })
+
+"create request foo"
+  => Ok(Some(CreateRequest) Matches { args: [(Name, "foo")], opts: [], flags: [] })
+
+"create request foo bar baz"
+  => Err(unexpected argument 'baz')
+
+"create request foo bar --bogus"
+  => Err(unknown option '--bogus')
+
+"create request foo bar --foo-bar"
+  => Err(unknown option '--foo-bar')
+
+"create request foo bar -H"
+  => Err(missing value for '--header')
+
+"create request foo bar -H --x"
+  => Err(missing value for '--header')
+
+"create request foo 'bar"
+  => Err(unterminated quote: 'bar)
+
+"create variable foo"
+  => Ok(Some(CreateVariable) Matches { args: [(Name, "foo")], opts: [], flags: [] })
+
+"delete requests --nope"
+  => Err(unknown option '--nope')

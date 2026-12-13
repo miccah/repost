@@ -1,0 +1,78 @@
+---
+source: src/repl/parser/snapshot_tests.rs
+---
+""
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at None
+     Matches { args: [], opts: [], flags: [] }
+
+"c"
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at Some("c")
+     Matches { args: [], opts: [], flags: [] }
+
+"create"
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at Some("create")
+     Matches { args: [], opts: [], flags: [] }
+
+"create "
+  => Some(Command([["request", "req", "r"], ["variable", "var", "v"]])) at None
+     Matches { args: [], opts: [], flags: [] }
+
+"create re"
+  => Some(Command([["request", "req", "r"], ["variable", "var", "v"]])) at Some("re")
+     Matches { args: [], opts: [], flags: [] }
+
+"create request "
+  => Some(Arg(Name)) at None
+     Matches { args: [], opts: [], flags: [] }
+
+"create request foo"
+  => Some(Arg(Name)) at Some("foo")
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create request foo "
+  => Some(Arg(Url)) at None
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create request foo -"
+  => Some(OptKey) at Some("-")
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create request foo -H "
+  => Some(OptValue(Header)) at None
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create request foo -H 'Cont"
+  => Some(OptValue(Header)) at Some("'Cont")
+     Matches { args: [(Name, "foo")], opts: [(Header, "Cont")], flags: [] }
+
+"create request foo --method "
+  => Some(OptValue(Method)) at None
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create request foo bar "
+  => Some(Arg(Unknown)) at None
+     Matches { args: [(Name, "foo"), (Url, "bar")], opts: [], flags: [] }
+
+"create request foo bar baz "
+  => Some(Arg(Unknown)) at None
+     Matches { args: [(Name, "foo"), (Url, "bar")], opts: [], flags: [] }
+
+"create variable foo "
+  => Some(Arg(EnvVal)) at None
+     Matches { args: [(Name, "foo")], opts: [], flags: [] }
+
+"create variable foo prod="
+  => Some(Arg(EnvVal)) at Some("prod=")
+     Matches { args: [(Name, "foo"), (EnvVal, "prod=")], opts: [], flags: [] }
+
+"print requests "
+  => Some(Arg(Filter)) at None
+     Matches { args: [], opts: [], flags: [] }
+
+"set environment "
+  => Some(Arg(Name)) at None
+     Matches { args: [], opts: [], flags: [] }
+
+"help "
+  => Some(Arg(Unknown)) at None
+     Matches { args: [], opts: [], flags: [] }
