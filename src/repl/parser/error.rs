@@ -1,9 +1,9 @@
 use super::{ArgKey, CommandKey, OptKey};
 use crate::error::Error;
+use std::fmt;
 use std::ops::Range;
 
 /// A problem with a command line, pointing at the word that caused it.
-#[expect(dead_code, reason = "wired into Error::Parse in a later commit")]
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) struct ParseError {
     pub(crate) kind: ParseErrorKind,
@@ -14,7 +14,10 @@ pub(crate) struct ParseError {
     pub(crate) span: Option<Range<usize>>,
 }
 
-#[expect(dead_code, reason = "wired into Error::Parse in a later commit")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired into Error::Parse in a later commit")
+)]
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum ParseErrorKind {
     /// The word isn't a command here. Holds what would have been valid.
@@ -28,6 +31,52 @@ pub(crate) enum ParseErrorKind {
     InvalidValue(&'static str),
     /// Something the old nom parser can't explain any better.
     Unexpected,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired into Error::Parse in a later commit")
+)]
+impl ParseError {
+    pub(crate) fn new(kind: ParseErrorKind, word: impl Into<String>) -> Self {
+        Self {
+            kind,
+            word: word.into(),
+            span: None,
+        }
+    }
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let word = &self.word;
+        match &self.kind {
+            ParseErrorKind::UnknownCommand(cands) => {
+                let cands = cands
+                    .iter()
+                    .map(|c| c.completions()[0])
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if word.is_empty() {
+                    write!(f, "missing command, expected one of: {cands}")
+                } else {
+                    write!(f, "unknown command '{word}', expected one of: {cands}")
+                }
+            }
+            ParseErrorKind::UnknownOpt => write!(f, "unknown option '{word}'"),
+            ParseErrorKind::MissingValue(opt) => {
+                write!(f, "missing value for '{}'", opt.completions()[0])
+            }
+            ParseErrorKind::ExtraArg => write!(f, "unexpected argument '{word}'"),
+            ParseErrorKind::MissingArg(arg) => write!(f, "missing argument {}", arg.label()),
+            ParseErrorKind::UnterminatedQuote => write!(f, "unterminated quote: {word}"),
+            ParseErrorKind::InvalidValue(expected) => {
+                write!(f, "invalid value '{word}', expected {expected}")
+            }
+            ParseErrorKind::Unexpected if word.is_empty() => write!(f, "unexpected end of line"),
+            ParseErrorKind::Unexpected => write!(f, "can't parse '{word}'"),
+        }
+    }
 }
 
 pub(super) type IResult<'a, O> = nom::IResult<&'a str, O, NomError<&'a str>>;
@@ -83,5 +132,42 @@ impl<I: Default> From<nom::Err<NomError<I>>> for Error {
     fn from(err: nom::Err<NomError<I>>) -> Self {
         let parse_error: NomError<I> = err.into();
         parse_error.into()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn msg(kind: ParseErrorKind, word: &str) -> String {
+        ParseError::new(kind, word).to_string()
+    }
+
+    #[test]
+    fn display() {
+        use ParseErrorKind::*;
+        let subs = &[CommandKey::Request, CommandKey::Variable];
+        assert_eq!(
+            msg(UnknownCommand(subs), "foo"),
+            "unknown command 'foo', expected one of: request, variable"
+        );
+        assert_eq!(
+            msg(UnknownCommand(subs), ""),
+            "missing command, expected one of: request, variable"
+        );
+        assert_eq!(msg(UnknownOpt, "--bogus"), "unknown option '--bogus'");
+        assert_eq!(
+            msg(MissingValue(OptKey::Header), ""),
+            "missing value for '--header'"
+        );
+        assert_eq!(msg(ExtraArg, "baz"), "unexpected argument 'baz'");
+        assert_eq!(msg(MissingArg(ArgKey::Url), ""), "missing argument <url>");
+        assert_eq!(msg(UnterminatedQuote, "'bar"), "unterminated quote: 'bar");
+        assert_eq!(
+            msg(InvalidValue("KEY: VALUE"), "foo"),
+            "invalid value 'foo', expected KEY: VALUE"
+        );
+        assert_eq!(msg(Unexpected, "-H"), "can't parse '-H'");
+        assert_eq!(msg(Unexpected, ""), "unexpected end of line");
     }
 }

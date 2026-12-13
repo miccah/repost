@@ -331,6 +331,17 @@ pub(super) enum ArgKey {
     Url,
 }
 
+impl ArgKey {
+    /// How the argument is written in usage text.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Unknown => "<arg>",
+            Self::Name => "<name>",
+            Self::Url => "<url>",
+        }
+    }
+}
+
 trait CmdLineBuilder: Default {
     const ARGS: &'static [ArgKey] = &[];
     const OPTS: &'static [OptKey] = &[];
