@@ -1,4 +1,4 @@
-use super::error::{ParseError, ParseErrorKind};
+use super::error::{NomError, NomErrorKind};
 use super::{ArgKey, CmdLineBuilder, Completion, OptKey};
 use crate::cmd;
 use crate::error::Error;
@@ -29,7 +29,7 @@ impl CmdLineBuilder for CreateRequestBuilder {
     const OPTS: &'static [OptKey] = &[OptKey::Header, OptKey::Method];
     const HELP: &'static str = "Create a named HTTP request";
 
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
+    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
                 self.name = Some(arg.into());
@@ -39,19 +39,19 @@ impl CmdLineBuilder for CreateRequestBuilder {
                 self.url = Some(arg.into());
                 Ok(())
             }
-            _ => Err(ParseError {
-                kind: ParseErrorKind::InvalidArg,
+            _ => Err(NomError {
+                kind: NomErrorKind::InvalidArg,
                 word: arg,
             }),
         }
     }
-    fn add_opt<S: Into<String>>(&mut self, key: OptKey, arg: S) -> Result<(), ParseError<S>> {
+    fn add_opt<S: Into<String>>(&mut self, key: OptKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             OptKey::Header => self.headers.push(arg.into()),
             OptKey::Method => self.method = Some(arg.into()),
             _ => {
-                return Err(ParseError {
-                    kind: ParseErrorKind::InvalidOpt,
+                return Err(NomError {
+                    kind: NomErrorKind::InvalidOpt,
                     word: arg,
                 })
             }

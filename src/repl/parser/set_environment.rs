@@ -1,4 +1,4 @@
-use super::error::{ParseError, ParseErrorKind};
+use super::error::{NomError, NomErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -16,14 +16,14 @@ impl CmdLineBuilder for SetEnvironmentBuilder {
     const OPTS: &'static [OptKey] = &[];
     const HELP: &'static str = "Set the REPL's environment for variable substitution";
 
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
+    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
                 self.environment = Some(arg.into());
                 Ok(())
             }
-            _ => Err(ParseError {
-                kind: ParseErrorKind::InvalidArg,
+            _ => Err(NomError {
+                kind: NomErrorKind::InvalidArg,
                 word: arg,
             }),
         }

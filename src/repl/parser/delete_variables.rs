@@ -1,4 +1,4 @@
-use super::error::{ParseError, ParseErrorKind};
+use super::error::{NomError, NomErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 
@@ -17,14 +17,14 @@ impl CmdLineBuilder for DeleteVariablesBuilder {
     const OPTS: &'static [OptKey] = &[];
     const HELP: &'static str = "Delete variables";
 
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
+    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Unknown => {
                 self.name_or_ids.push(arg.into());
                 Ok(())
             }
-            _ => Err(ParseError {
-                kind: ParseErrorKind::InvalidArg,
+            _ => Err(NomError {
+                kind: NomErrorKind::InvalidArg,
                 word: arg,
             }),
         }

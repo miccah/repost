@@ -1,4 +1,4 @@
-use super::error::{ParseError, ParseErrorKind};
+use super::error::{NomError, NomErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 use crate::error::Error;
@@ -22,7 +22,7 @@ impl CmdLineBuilder for CreateVariableBuilder {
     const FLAGS: &'static [OptKey] = &[OptKey::Secret];
     const HELP: &'static str = "Create a variable for an environment";
 
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
+    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
                 self.name = Some(arg.into());
@@ -32,13 +32,13 @@ impl CmdLineBuilder for CreateVariableBuilder {
                 self.env_vals.push(arg.into());
                 Ok(())
             }
-            _ => Err(ParseError {
-                kind: ParseErrorKind::InvalidArg,
+            _ => Err(NomError {
+                kind: NomErrorKind::InvalidArg,
                 word: arg,
             }),
         }
     }
-    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), ParseError<S>> {
+    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), NomError<S>> {
         self.is_secret = Some(true);
         Ok(())
     }

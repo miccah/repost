@@ -15,7 +15,7 @@ mod set_workspace;
 mod snapshot_tests;
 
 use crate::error::Error;
-use error::{IResult, ParseError, ParseErrorKind};
+use error::{IResult, NomError, NomErrorKind};
 use nom::{
     branch::alt,
     bytes::complete::{escaped, tag, take},
@@ -209,7 +209,7 @@ macro_rules! opt_keys {
                         };
                     }
                 }
-                Err(nom::Err::Error(ParseError::default()))
+                Err(nom::Err::Error(NomError::default()))
             }
             fn parse_flag<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
                 if *self == OptKey::Unknown {
@@ -225,7 +225,7 @@ macro_rules! opt_keys {
                         return ret;
                     }
                 }
-                Err(nom::Err::Error(ParseError::default()))
+                Err(nom::Err::Error(NomError::default()))
             }
         }
     }
@@ -264,7 +264,7 @@ macro_rules! command_parsing {
             };
 
             let (rest, _) =
-                space1(rest).map_err(|_: nom::Err<ParseError<_>>| (input, Completion::Command(CMDS)))?;
+                space1(rest).map_err(|_: nom::Err<NomError<_>>| (input, Completion::Command(CMDS)))?;
 
             let sub_cmds: &'static [CommandKey] = match cmd {
                 $($( CommandKey::$key => &[ $($( CommandKey::$subkey, )*)* ], )*)*
@@ -336,19 +336,19 @@ trait CmdLineBuilder: Default {
     const OPTS: &'static [OptKey] = &[];
     const FLAGS: &'static [OptKey] = &[];
     const HELP: &'static str = "";
-    fn add_arg<S: Into<String>>(&mut self, _: ArgKey, arg: S) -> Result<(), ParseError<S>> {
-        Err(ParseError {
-            kind: ParseErrorKind::InvalidArg,
+    fn add_arg<S: Into<String>>(&mut self, _: ArgKey, arg: S) -> Result<(), NomError<S>> {
+        Err(NomError {
+            kind: NomErrorKind::InvalidArg,
             word: arg,
         })
     }
-    fn add_opt<S: Into<String>>(&mut self, _: OptKey, arg: S) -> Result<(), ParseError<S>> {
-        Err(ParseError {
-            kind: ParseErrorKind::InvalidArg,
+    fn add_opt<S: Into<String>>(&mut self, _: OptKey, arg: S) -> Result<(), NomError<S>> {
+        Err(NomError {
+            kind: NomErrorKind::InvalidArg,
             word: arg,
         })
     }
-    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), ParseError<S>> {
+    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), NomError<S>> {
         Ok(())
     }
     fn get_completion(&self, kind: Completion) -> Option<Completion> {
@@ -400,7 +400,7 @@ fn eoo(input: &str) -> IResult<'_, &str> {
 }
 
 fn strip_leading_space(s: &str) -> &str {
-    space0::<_, ParseError<&str>>(s)
+    space0::<_, NomError<&str>>(s)
         .expect("stripping leading whitespace")
         .0
 }
@@ -412,10 +412,10 @@ fn parse_literal<'a>(input: &'a str, aliases: &'static [&'static str]) -> IResul
             return result;
         }
     }
-    Err(nom::Err::Error(ParseError::default()))
+    Err(nom::Err::Error(NomError::default()))
 }
 
-fn parse_subcommand<B>(input: &str) -> Result<(B, bool), ParseError<&str>>
+fn parse_subcommand<B>(input: &str) -> Result<(B, bool), NomError<&str>>
 where
     B: CmdLineBuilder,
 {
@@ -548,7 +548,7 @@ where
 #[cfg(test)]
 mod test {
     use super::create_request::*;
-    use super::ParseError;
+    use super::NomError;
     use super::*;
 
     #[test]
@@ -589,7 +589,7 @@ mod test {
     fn test_create_request() {
         let create_request = |input| {
             parse_subcommand::<CreateRequestBuilder>(input)
-                .and_then(|(b, _)| b.try_into().map_err(|_| ParseError::default()))
+                .and_then(|(b, _)| b.try_into().map_err(|_| NomError::default()))
         };
         assert_eq!(
             create_request("foo bar"),
