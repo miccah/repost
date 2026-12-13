@@ -1,6 +1,6 @@
 //! Property tests for parser invariants.
 
-use super::{parse_command, parse_completion};
+use super::{old_parse_completion, parse_command};
 use proptest::prelude::*;
 
 /// A valid `create request` command line, built from aliases, options,
@@ -37,7 +37,7 @@ proptest! {
     #[test]
     fn parse_never_panics(input in "\\PC{0,40}") {
         let _ = parse_command(&input);
-        let _ = parse_completion(&input);
+        let _ = old_parse_completion(&input);
     }
 
     #[test]
@@ -49,7 +49,7 @@ proptest! {
     fn every_prefix_has_a_completion(line in create_request_line()) {
         for (end, _) in line.char_indices().chain([(line.len(), ' ')]) {
             let prefix = &line[..end];
-            let completion = parse_completion(prefix).ok().and_then(|(_, c)| c);
+            let completion = old_parse_completion(prefix).ok().and_then(|(_, c)| c);
             prop_assert!(completion.is_some(), "{prefix:?}");
         }
     }

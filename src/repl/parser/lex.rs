@@ -6,19 +6,19 @@ use std::ops::Range;
 
 /// One word of the input line.
 #[derive(Debug, PartialEq, Clone)]
-pub(super) struct Token<'a> {
+pub(crate) struct Token<'a> {
     /// The word exactly as typed.
-    pub(super) raw: &'a str,
+    pub(crate) raw: &'a str,
     /// The word's value.
-    pub(super) value: Cow<'a, str>,
+    pub(crate) value: Cow<'a, str>,
     /// Byte range of `raw` in the input line.
-    pub(super) span: Range<usize>,
+    pub(crate) span: Range<usize>,
     /// Whether whitespace ended the word. `false` for the word the cursor
     /// is on: the last word with no trailing space, which includes any word
     /// with an unterminated quote.
-    pub(super) closed: bool,
+    pub(crate) closed: bool,
     /// Whether the word opens a quote it never closes.
-    pub(super) unterminated: bool,
+    pub(crate) unterminated: bool,
 }
 
 /// Split `input` into words separated by whitespace, shell style:

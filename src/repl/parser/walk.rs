@@ -16,38 +16,38 @@ use std::ops::Range;
 
 /// What the line gave each part of the command.
 #[derive(Debug, Default, PartialEq, Clone)]
-pub(super) struct Matches {
+pub(crate) struct Matches {
     /// Positional arguments in order, with the key each one filled.
-    pub(super) args: Vec<(ArgKey, String)>,
+    pub(crate) args: Vec<(ArgKey, String)>,
     /// Options and their values, in order. Repeats are kept.
-    pub(super) opts: Vec<(OptKey, String)>,
+    pub(crate) opts: Vec<(OptKey, String)>,
     /// Flags, in order.
-    pub(super) flags: Vec<OptKey>,
+    pub(crate) flags: Vec<OptKey>,
 }
 
 impl Matches {
     /// The first value given for positional `key`.
-    pub(super) fn arg(&self, key: ArgKey) -> Option<String> {
+    pub(crate) fn arg(&self, key: ArgKey) -> Option<String> {
         self.arg_values(key).into_iter().next()
     }
 
     /// Every value given for positional `key`, in order.
-    pub(super) fn arg_values(&self, key: ArgKey) -> Vec<String> {
+    pub(crate) fn arg_values(&self, key: ArgKey) -> Vec<String> {
         values(&self.args, key)
     }
 
     /// The last value given for option `key`.
-    pub(super) fn opt(&self, key: OptKey) -> Option<String> {
+    pub(crate) fn opt(&self, key: OptKey) -> Option<String> {
         self.opt_values(key).pop()
     }
 
     /// Every value given for option `key`, in order.
-    pub(super) fn opt_values(&self, key: OptKey) -> Vec<String> {
+    pub(crate) fn opt_values(&self, key: OptKey) -> Vec<String> {
         values(&self.opts, key)
     }
 
     /// Whether flag `key` was given.
-    pub(super) fn flag(&self, key: OptKey) -> bool {
+    pub(crate) fn flag(&self, key: OptKey) -> bool {
         self.flags.contains(&key)
     }
 }
@@ -62,7 +62,7 @@ fn values<K: PartialEq>(pairs: &[(K, String)], key: K) -> Vec<String> {
 
 /// What could go at the end of the line.
 #[derive(Debug, PartialEq, Clone)]
-pub(super) enum Expect {
+pub(crate) enum Expect {
     /// A command word. Holds the aliases for each word that fits.
     Command(Vec<&'static [&'static str]>),
     /// A positional argument. `ArgKey::Unknown` when no more fit.
@@ -75,16 +75,16 @@ pub(super) enum Expect {
 
 /// Everything the walk learned about a line.
 #[derive(Debug, PartialEq)]
-pub(super) struct Parsed<'a> {
+pub(crate) struct Parsed<'a> {
     /// The command, when the line names a whole one.
-    pub(super) kind: Option<CommandKind>,
-    pub(super) matches: Matches,
+    pub(crate) kind: Option<CommandKind>,
+    pub(crate) matches: Matches,
     /// Problems in the order found. Execution reports the first one.
-    pub(super) errors: Vec<ParseError>,
+    pub(crate) errors: Vec<ParseError>,
     /// What could go at the end of the line, or `None` if nothing can.
-    pub(super) cursor: Option<Expect>,
+    pub(crate) cursor: Option<Expect>,
     /// The word being typed at the end of the line, if any.
-    pub(super) cursor_token: Option<Token<'a>>,
+    pub(crate) cursor_token: Option<Token<'a>>,
 }
 
 /// Walk `input` against `COMMANDS`.

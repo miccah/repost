@@ -9,7 +9,7 @@ use rustyline_derive::{Helper, Highlighter, Hinter, Validator};
 use super::state::ReplState;
 use crate::db;
 use crate::error::Result;
-use crate::repl::parser::{self, ArgKey, Builder, Completion, OptKey};
+use crate::repl::parser::{self, ArgKey, Builder, Completion, Expect, OptKey};
 use std::collections::HashSet;
 use std::iter;
 use tokio::runtime::Handle;
@@ -86,36 +86,34 @@ impl Completer for CommandCompleter {
         _ctx: &Context<'_>,
     ) -> ReadlineResult<(usize, Vec<Self::Candidate>)> {
         let line = &line[..pos];
-        let (builder, completion) = match parser::parse_completion(line) {
-            Ok(ok) => ok,
-            Err(_) => return Ok((pos, vec![])),
+        let parsed = parser::parse_completion(line);
+        let (start, prefix) = match &parsed.cursor_token {
+            Some(token) => (token.span.start, token.raw),
+            None => (pos, ""),
         };
-        // let (prefix, candidates) = match (builder, completion) {
-        //     (_, None) => return Ok((pos, vec![])),
-        //     (None, Some((prefix, completion)) => (prefix, completion.complete(prefix)),
-        //     (Some(builder), Some((prefix, completion))) => (prefix, builder.smart_complete(prefix, completion)),
-        // };
-        let prefix = match completion {
-            Some((prefix, _)) => prefix,
-            _ => "",
-        };
-        let candidates = match (builder, completion) {
-            (_, Some((_, Completion::Command(cmds)))) => cmds
+        let candidates = match (parsed.kind, parsed.cursor) {
+            (_, Some(Expect::Command(cmds))) => cmds
                 .iter()
                 .filter_map(|aliases| aliases.iter().find(|cand| cand.starts_with(prefix)))
                 .copied()
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),
-            (Some(builder), Some((_, Completion::OptKey))) => builder
-                .opts()
+            (Some(kind), Some(Expect::OptKey)) => kind
+                .options()
+                .iter()
                 .flat_map(|opt| opt.completions())
                 .copied()
                 .filter(|cand| cand.starts_with(prefix))
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),
-            (Some(builder), Some((_, completion))) => {
+            (Some(_), Some(_)) => {
+                let Ok((Some(builder), Some((prefix, completion)))) =
+                    parser::old_parse_completion(line)
+                else {
+                    return Ok((pos, vec![]));
+                };
                 return Ok(tokio::task::block_in_place(|| {
                     Handle::current().block_on(async {
                         self.smart_complete(line, prefix, builder, completion).await
@@ -126,7 +124,7 @@ impl Completer for CommandCompleter {
             _ => vec![],
         };
 
-        Ok((line.len() - prefix.len(), candidates))
+        Ok((start, candidates))
     }
 }
 

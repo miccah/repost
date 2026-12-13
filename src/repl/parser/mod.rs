@@ -39,6 +39,7 @@ pub(super) use print_variables::{PrintVariables, PrintVariablesBuilder};
 pub(super) use print_workspaces::{PrintWorkspaces, PrintWorkspacesBuilder};
 pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
 pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
+pub(super) use walk::{Expect, Parsed};
 
 macro_rules! commands {
     (@required) => { true };
@@ -114,6 +115,13 @@ macro_rules! commands {
                     .find(|spec| spec.kind == *self)
                     .expect("every command kind has a spec")
             }
+            /// Option and flag names the command takes, including `--help`.
+            pub(crate) fn options(&self) -> Vec<OptKey> {
+                let spec = self.spec();
+                let mut keys = [spec.opts, spec.flags].concat();
+                keys.push(OptKey::Help);
+                keys
+            }
         }
 
         #[derive(Debug, PartialEq, Clone)]
@@ -122,17 +130,6 @@ macro_rules! commands {
             $( $builder($builder), )+
         }
 
-        impl Builder {
-            fn spec(&self) -> &'static CommandSpec {
-                match self {
-                    $( Self::$builder(_) => CommandKind::$kind.spec(), )+
-                }
-            }
-            pub(crate) fn opts(&self) -> impl Iterator<Item = &OptKey> {
-                let spec = self.spec();
-                spec.opts.iter().chain(spec.flags).chain(iter::once(&OptKey::Help))
-            }
-        }
         pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
             let parsed = walk::parse(input);
             let help = parsed.matches.flag(OptKey::Help);
@@ -156,7 +153,9 @@ macro_rules! commands {
                 CommandKind::Help => Command::Help(None),
             })
         }
-        pub(crate) fn parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
+        /// The old nom parser's completion, kept only for the smart completers
+        /// until they read `Matches`.
+        pub(crate) fn old_parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
             let (rest, kind) = match parse_command_kind(input, true) {
                 Ok(ok) => ok,
                 Err(err) => return Ok((None, err)),
@@ -368,6 +367,12 @@ commands!(
     },
 );
 
+/// Walk a line for tab completion. Errors are there too, but completion
+/// can ignore them and read the cursor.
+pub(crate) fn parse_completion(input: &str) -> Parsed<'_> {
+    walk::parse(input)
+}
+
 /// Help for `kind`, or the list of commands for `None`.
 pub(crate) fn help(kind: Option<&CommandKind>) -> String {
     match kind {
@@ -455,7 +460,7 @@ opt_keys!(
 );
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-pub(super) enum ArgKey {
+pub(crate) enum ArgKey {
     /// An argument the command doesn't take.
     Unknown,
     Name,

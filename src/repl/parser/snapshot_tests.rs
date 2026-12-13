@@ -6,7 +6,7 @@
 //! two can be compared until the old one is gone.
 
 use super::walk;
-use super::{parse_command, parse_completion};
+use super::{old_parse_completion, parse_command};
 use std::fmt::Write;
 
 /// Lines to execute.
@@ -76,7 +76,7 @@ fn parse_errors() {
 
 #[test]
 fn completions() {
-    let rendered = table(COMPLETE, |i| match parse_completion(i) {
+    let rendered = table(COMPLETE, |i| match old_parse_completion(i) {
         Ok((builder, completion)) => format!("{completion:?}\n     {builder:?}"),
         Err(err) => format!("Err({err})"),
     });
