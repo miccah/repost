@@ -26,10 +26,6 @@ pub(super) struct Token<'a> {
 /// - Outside quotes a backslash escapes any character.
 /// - Quoted and plain parts glue together: `a'b c'` is the word `ab c`.
 /// - An unterminated quote runs to the end of the line.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the walker in section 4")
-)]
 pub(super) fn lex(input: &str) -> Vec<Token<'_>> {
     let mut tokens = Vec::new();
     let mut chars = input.char_indices().peekable();
