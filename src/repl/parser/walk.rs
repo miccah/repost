@@ -60,9 +60,122 @@ pub(super) fn parse(input: &str) -> Parsed<'_> {
         cursor: None,
         cursor_token: tokens.last().filter(|t| !t.closed).cloned(),
     };
-    let (spec, _) = command_words(input, &tokens, &mut parsed.errors);
+    let (spec, n) = command_words(input, &tokens, &mut parsed.errors);
     parsed.kind = spec.map(|s| s.kind.clone());
+    if let Some(spec) = spec {
+        let mut walk = Walk::new(spec);
+        for token in &tokens[n..] {
+            walk.step(token, &mut parsed);
+        }
+    }
     parsed
+}
+
+/// What a word after the command words turned out to be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Role {
+    Arg(ArgKey),
+    OptKey,
+    OptValue(OptKey),
+    DoubleDash,
+}
+
+/// State while walking the words after the command words.
+struct Walk {
+    spec: &'static CommandSpec,
+    /// Positional args seen so far.
+    args: usize,
+    /// An option whose value is the next word.
+    pending: Option<OptKey>,
+    /// Whether `--` was seen, making every later word positional.
+    double_dash: bool,
+    /// What the last word was.
+    last: Option<Role>,
+}
+
+impl Walk {
+    fn new(spec: &'static CommandSpec) -> Self {
+        Self {
+            spec,
+            args: 0,
+            pending: None,
+            double_dash: false,
+            last: None,
+        }
+    }
+
+    fn step(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) {
+        let role = self.role(token, parsed);
+        self.last = Some(role);
+    }
+
+    fn role(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) -> Role {
+        let matches = &mut parsed.matches;
+        if let Some(opt) = self.pending.take() {
+            matches.opts.push((opt, token.value.to_string()));
+            return Role::OptValue(opt);
+        }
+        if !self.double_dash && token.raw.starts_with('-') {
+            if token.raw == "--" {
+                self.double_dash = true;
+                return Role::DoubleDash;
+            }
+            let (name, value) = match token.value.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (token.value.as_ref(), None),
+            };
+            if let Some(opt) = find_opt(self.spec.opts, name) {
+                return match value {
+                    Some(value) => {
+                        matches.opts.push((opt, value.to_string()));
+                        Role::OptValue(opt)
+                    }
+                    None => {
+                        self.pending = Some(opt);
+                        Role::OptKey
+                    }
+                };
+            }
+            if let Some(flag) = find_opt(&self.flags(), name) {
+                matches.flags.push(flag);
+            }
+            return Role::OptKey;
+        }
+        let key = self.next_arg();
+        if key != ArgKey::Unknown {
+            matches.args.push((key, token.value.to_string()));
+        }
+        Role::Arg(key)
+    }
+
+    /// The key for the next positional arg, counting it as taken.
+    fn next_arg(&mut self) -> ArgKey {
+        let key = self.peek_arg();
+        self.args += 1;
+        key
+    }
+
+    /// The key the next positional arg would fill.
+    fn peek_arg(&self) -> ArgKey {
+        match self.spec.args.get(self.args) {
+            Some(key) => *key,
+            None => self.spec.rest.unwrap_or(ArgKey::Unknown),
+        }
+    }
+
+    /// Flags the command takes, plus `--help`.
+    fn flags(&self) -> Vec<OptKey> {
+        let mut flags = self.spec.flags.to_vec();
+        flags.push(OptKey::Help);
+        flags
+    }
+}
+
+/// The option in `keys` that `name` is an alias of.
+fn find_opt(keys: &[OptKey], name: &str) -> Option<OptKey> {
+    keys.iter()
+        .find(|key| key.completions().contains(&name))
+        .copied()
 }
 
 /// Match the first tokens against command words until they name a whole
@@ -128,5 +241,43 @@ mod test {
         let p = parse("print ");
         assert_eq!(p.errors[0].word, "");
         assert_eq!(p.errors[0].span, Some(6..6));
+    }
+
+    fn arg(key: ArgKey, value: &str) -> (ArgKey, String) {
+        (key, value.to_string())
+    }
+
+    fn opt(key: OptKey, value: &str) -> (OptKey, String) {
+        (key, value.to_string())
+    }
+
+    #[test]
+    fn args_and_opts() {
+        let p = parse("create request -H 'a: b' --method=POST foo -- -bar");
+        assert_eq!(p.errors, []);
+        assert_eq!(
+            p.matches.args,
+            [arg(ArgKey::Name, "foo"), arg(ArgKey::Url, "-bar")]
+        );
+        assert_eq!(
+            p.matches.opts,
+            [opt(OptKey::Header, "a: b"), opt(OptKey::Method, "POST")]
+        );
+
+        let p = parse("c var --secret foo prod=1 -s dev=2");
+        assert_eq!(p.matches.flags, [OptKey::Secret, OptKey::Secret]);
+        assert_eq!(
+            p.matches.args,
+            [
+                arg(ArgKey::Name, "foo"),
+                arg(ArgKey::EnvVal, "prod=1"),
+                arg(ArgKey::EnvVal, "dev=2")
+            ]
+        );
+
+        assert_eq!(
+            parse("delete requests --help").matches.flags,
+            [OptKey::Help]
+        );
     }
 }
