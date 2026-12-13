@@ -87,10 +87,13 @@ impl Completer for CommandCompleter {
     ) -> ReadlineResult<(usize, Vec<Self::Candidate>)> {
         let line = &line[..pos];
         let parsed = parser::parse_completion(line);
-        let (start, prefix) = match &parsed.cursor_token {
-            Some(token) => (token.span.start, token.raw),
-            None => (pos, ""),
-        };
+        // Complete the unquoted word, then put back a quote the user opened.
+        let token = parsed.cursor_token.as_ref();
+        let start = token.map_or(pos, |t| t.span.start);
+        let prefix = token.map_or("", |t| t.value.as_ref());
+        let delim = token
+            .and_then(|t| t.raw.chars().next())
+            .filter(|c| *c == '\'' || *c == '"');
         let candidates = match (parsed.kind, parsed.cursor) {
             (_, Some(Expect::Command(cmds))) => cmds
                 .iter()
@@ -110,13 +113,14 @@ impl Completer for CommandCompleter {
                 .collect(),
             (Some(kind), Some(cursor)) => {
                 let matches = parsed.matches;
-                return Ok(tokio::task::block_in_place(|| {
+                let candidates = tokio::task::block_in_place(|| {
                     Handle::current().block_on(async {
-                        self.smart_complete(line, prefix, kind, cursor, matches)
+                        self.smart_complete(prefix, delim, kind, cursor, matches)
                             .await
                     })
                 })
-                .unwrap_or_default());
+                .unwrap_or_default();
+                return Ok((start, candidates));
             }
             _ => vec![],
         };
@@ -142,35 +146,26 @@ impl CommandCompleter {
     ];
     async fn smart_complete(
         &self,
-        line: &str,
         prefix: &str,
+        delim: Option<char>,
         kind: CommandKind,
         cursor: Expect,
         matches: Matches,
-    ) -> Result<(usize, Vec<Pair>)> {
-        let (delim, prefix) = match prefix.chars().next() {
-            c @ Some('\'') | c @ Some('"') => (c, &prefix[1..]),
-            _ => (None, prefix),
-        };
-        let candidates: Vec<_> = match kind {
+    ) -> Result<Vec<Pair>> {
+        Ok(match kind {
             CommandKind::SetEnvironment => self.set_environment(cursor).await,
             CommandKind::SetWorkspace => self.set_workspace(cursor).await,
             CommandKind::CreateRequest => self.create_request(prefix, cursor).await,
             CommandKind::CreateVariable => self.create_variable(prefix, matches, cursor).await,
             CommandKind::DeleteRequests => self.delete_requests(matches).await,
             CommandKind::DeleteVariables => self.delete_variables(matches).await,
-            _ => return Ok((line.len(), vec![])),
+            _ => return Ok(vec![]),
         }?
         .into_iter()
         .filter(|cand| cand.starts_with(prefix))
         .map(|cand| cand.with_delim(delim))
         .map(Pair::from)
-        .collect();
-
-        Ok(match delim {
-            Some(_) => (line.len() - prefix.len() - 1, candidates),
-            None => (line.len() - prefix.len(), candidates),
-        })
+        .collect())
     }
 
     async fn create_request(&self, prefix: &str, cursor: Expect) -> Result<Vec<SmartCompletion>> {
