@@ -26,7 +26,7 @@ use nom::{
     combinator::{cut, eof, map, peek, recognize, verify},
     sequence::{delimited, terminated},
 };
-use spec::CommandSpec;
+use spec::{ArgSpec, CommandSpec};
 use std::iter;
 
 pub(super) use create_request::{CreateRequest, CreateRequestBuilder};
@@ -41,27 +41,36 @@ pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
 pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
 
 macro_rules! commands {
+    (@required) => { true };
+    (@required optional) => { false };
     (@rest) => { None };
-    (@rest $rest:ident) => { Some(ArgKey::$rest) };
+    (@rest $(#[$opt:ident])? $rest:ident: $help:literal) => {
+        Some(ArgSpec {
+            key: ArgKey::$rest,
+            help: $help,
+            required: commands!(@required $($opt)?),
+        })
+    };
     ($(
         $kind:ident($builder:ident) {
             words: [$( $word:ident ),+],
-            help: $help:expr,
-            args: [$( $arg:ident ),*],
+            help: $help:literal,
+            long_help: $long_help:literal,
+            args: [$( $(#[$arg_opt:ident])? $arg:ident: $arg_help:literal ),*],
             opts: [$( $opt:ident ),*],
             flags: [$( $flag:ident ),*],
-            rest: [$( $rest:ident )?] $(,)?
+            rest: [$( $rest:tt )*] $(,)?
         }
     ),+ $(,)?) => {
         #[derive(Debug, PartialEq, Clone)]
         pub(crate) enum Command {
             $( $kind($kind), )+
             /// Help for one command, or the command list when `None`.
-            Help(Option<Builder>),
+            Help(Option<CommandKind>),
         }
 
         #[derive(Debug, PartialEq, Clone)]
-        enum CommandKind {
+        pub(crate) enum CommandKind {
             $( $kind, )+
             Help,
         }
@@ -73,16 +82,24 @@ macro_rules! commands {
                     kind: CommandKind::$kind,
                     words: &[$( CommandKey::$word.completions(), )+],
                     help: $help,
-                    args: &[$( ArgKey::$arg, )*],
+                    long_help: $long_help,
+                    args: &[$(
+                        ArgSpec {
+                            key: ArgKey::$arg,
+                            help: $arg_help,
+                            required: commands!(@required $($arg_opt)?),
+                        },
+                    )*],
                     opts: &[$( OptKey::$opt, )*],
                     flags: &[$( OptKey::$flag, )*],
-                    rest: commands!(@rest $( $rest )?),
+                    rest: commands!(@rest $( $rest )*),
                 },
             )+
             CommandSpec {
                 kind: CommandKind::Help,
                 words: &[CommandKey::Help.completions()],
                 help: "Print this help message",
+                long_help: "Print the list of commands. Add --help to any command for help with that command.",
                 args: &[],
                 opts: &[],
                 flags: &[],
@@ -115,12 +132,6 @@ macro_rules! commands {
                 let spec = self.spec();
                 spec.opts.iter().chain(spec.flags).chain(iter::once(&OptKey::Help))
             }
-            pub(crate) fn usage(&self) {
-                println!("{}\n", self.spec().help);
-                match self {
-                    $( Self::$builder(b) => b.usage(), )+
-                }
-            }
         }
         pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
             let (rest, kind) = parse_command_kind(input, false).map_err(|_| unknown_command(input))?;
@@ -130,7 +141,7 @@ macro_rules! commands {
                         let (builder, help) = parse_subcommand::<$builder>(kind.spec(), rest)
                             .map_err(|e| e.into_parse_error(input))?;
                         if help {
-                            Command::Help(Some(Builder::$builder(builder)))
+                            Command::Help(Some(kind))
                         } else {
                             Command::$kind($kind::try_from(builder).map_err(|e| locate(e.into(), input))?)
                         }
@@ -138,17 +149,6 @@ macro_rules! commands {
                 )+
                 CommandKind::Help => Command::Help(None),
             })
-        }
-        /// Print the top-level list of commands.
-        pub(crate) fn usage() {
-            // TODO: better help message
-            println!("\nUSAGE:\n    [COMMAND]\n\nCOMMANDS:");
-            for spec in COMMANDS {
-                let cmd = spec.words.iter().map(|aliases| aliases[0]).collect::<Vec<_>>().join(" ");
-                print!("    {cmd:<22}");
-                println!("{}", spec.help);
-            }
-            println!();
         }
         pub(crate) fn parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
             let (rest, kind) = match parse_command_kind(input, true) {
@@ -189,18 +189,25 @@ macro_rules! command_keys {
 }
 
 macro_rules! opt_keys {
-    ($($( $key:ident => $lits:expr )+$(,)?)*) => {
+    ($( $key:ident => ($lits:expr, $help:literal) ),+ $(,)?) => {
         #[derive(Debug, PartialEq, Copy, Clone)]
         pub(crate) enum OptKey {
             Unknown,
-            $($( $key, )*)*
+            $( $key, )+
         }
 
         impl OptKey {
             pub(crate) fn completions(&self) -> &'static [&'static str] {
                 match &self {
                     OptKey::Unknown => &[],
-                    $($( OptKey::$key => &$lits, )*)*
+                    $( OptKey::$key => &$lits, )+
+                }
+            }
+            /// One line for the OPTIONS or FLAGS section of help.
+            pub(crate) fn help(&self) -> &'static str {
+                match self {
+                    OptKey::Unknown => "",
+                    $( OptKey::$key => $help, )+
                 }
             }
             fn parse<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
@@ -247,7 +254,10 @@ commands!(
     CreateRequest(CreateRequestBuilder) {
         words: [Create, Request],
         help: "Create a named HTTP request",
-        args: [Name, Url],
+        long_help: "Create a named request to run. Variables may be used in the form \
+            {variable} in the URL, headers, and body. If method is not provided, it will \
+            be inferred from the name of the request, defaulting to GET.",
+        args: [Name: "Name of the request", Url: "HTTP request URL"],
         opts: [Header, Method],
         flags: [],
         rest: [],
@@ -255,47 +265,66 @@ commands!(
     CreateVariable(CreateVariableBuilder) {
         words: [Create, Variable],
         help: "Create a variable for an environment",
-        args: [Name],
+        long_help: "Create variables for environments. Names matching those found in \
+            requests will be substituted for the value in the current environment. \
+            Variables marked as secret will not be printed to the screen.",
+        args: [Name: "Name of the variable"],
         opts: [],
         flags: [Secret],
-        rest: [EnvVal],
+        rest: [EnvVal: "Value for the environment"],
     },
     PrintRequests(PrintRequestsBuilder) {
         words: [Print, Requests],
         help: "Print existing requests in the workspace",
+        long_help: "Print information about requests in the current workspace. If no \
+            filters are provided, all requests are printed. If one or more filters are \
+            provided, the output will show requests that match any of the given filters.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Filter],
+        rest: [#[optional] Filter: "Print requests matching the filter"],
     },
     PrintVariables(PrintVariablesBuilder) {
         words: [Print, Variables],
         help: "Print existing variables in the workspace",
+        long_help: "Print information about variables in the current workspace. If no \
+            filters are provided, all variables are printed. If one or more filters are \
+            provided, the output will show variables that match any of the given filters.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Filter],
+        rest: [#[optional] Filter: "Print variables matching the filter"],
     },
     PrintEnvironments(PrintEnvironmentsBuilder) {
         words: [Print, Environments],
         help: "Print existing environments in the workspace",
+        long_help: "Environments are derived from existing variables. If no filters are \
+            provided, all environments are printed. If one or more filters are provided, \
+            the output will show environments that match any of the given filters.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Filter],
+        rest: [#[optional] Filter: "Print environments matching the filter"],
     },
     PrintWorkspaces(PrintWorkspacesBuilder) {
         words: [Print, Workspaces],
         help: "Print available workspaces",
+        long_help: "Print a list of workspaces found in the configured data directory. A \
+            workspace is where all requests and variables are stored. If no filters are \
+            provided, all workspaces are printed. If one or more filters are provided, the \
+            output will show workspaces that match any of the given filters.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Filter],
+        rest: [#[optional] Filter: "Print workspaces matching the filter"],
     },
     SetEnvironment(SetEnvironmentBuilder) {
         words: [Set, Environment],
         help: "Set the REPL's environment for variable substitution",
-        args: [Name],
+        long_help: "Environments are derived from existing variables. When the REPL has an \
+            environment set, the variables from that environment will be used for request \
+            variable substitution.",
+        args: [#[optional] Name: "Name of the environment (default: clears environment)"],
         opts: [],
         flags: [],
         rest: [],
@@ -303,7 +332,11 @@ commands!(
     SetWorkspace(SetWorkspaceBuilder) {
         words: [Set, Workspace],
         help: "Set the REPL's workspace",
-        args: [Name],
+        long_help: "A workspace is where all requests and variables are stored and is \
+            written to disk for persistence in the configured data directory. The \
+            'playground' workspace uses in-memory storage and will be lost when repost \
+            exits.",
+        args: [#[optional] Name: "Name of the workspace (default: playground)"],
         opts: [],
         flags: [],
         rest: [],
@@ -311,20 +344,31 @@ commands!(
     DeleteRequests(DeleteRequestsBuilder) {
         words: [Delete, Requests],
         help: "Delete requests",
+        long_help: "Delete requests by unique name.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Name],
+        rest: [#[optional] Name: "Unique name of the request to delete"],
     },
     DeleteVariables(DeleteVariablesBuilder) {
         words: [Delete, Variables],
         help: "Delete variables",
+        long_help: "Delete variables across all environments. If an environment is set in \
+            the REPL, only variables from that environment will be deleted.",
         args: [],
         opts: [],
         flags: [],
-        rest: [Name],
+        rest: [#[optional] Name: "Name or integer ID of the variable to delete"],
     },
 );
+
+/// Help for `kind`, or the list of commands for `None`.
+pub(crate) fn help(kind: Option<&CommandKind>) -> String {
+    match kind {
+        Some(kind) => kind.spec().usage(),
+        None => spec::command_list(),
+    }
+}
 
 /// The command words at the start of a line.
 struct CommandWords<'a> {
@@ -398,10 +442,10 @@ command_keys!(
 );
 
 opt_keys!(
-    Help => ["--help", "-h"],
-    Header => ["--header", "-H"],
-    Method => ["--method", "-m"],
-    Secret => ["--secret", "-s"],
+    Help => (["--help", "-h"], "Print help"),
+    Header => (["--header", "-H"], "HTTP request header, as KEY: VALUE"),
+    Method => (["--method", "-m"], "HTTP request method"),
+    Secret => (["--secret", "-s"], "Mark this variable as secret"),
 );
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -446,8 +490,6 @@ trait CmdLineBuilder: Default {
     fn get_completion(&self, kind: Completion) -> Option<Completion> {
         Some(kind)
     }
-    /// Details printed after the spec's one line of help.
-    fn usage(&self) {}
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -572,11 +614,11 @@ where
     };
     let mut arg_count = 0;
     let mut arg_key = || match spec.args.get(arg_count) {
-        Some(key) => {
+        Some(arg) => {
             arg_count += 1;
-            *key
+            arg.key
         }
-        _ => spec.rest.unwrap_or(ArgKey::Unknown),
+        _ => spec.rest.map_or(ArgKey::Unknown, |rest| rest.key),
     };
     'main: loop {
         input = strip_leading_space(input);

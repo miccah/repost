@@ -270,8 +270,8 @@ impl Walk {
     /// The key the next positional arg would fill.
     fn peek_arg(&self) -> ArgKey {
         match self.spec.args.get(self.args) {
-            Some(key) => *key,
-            None => self.spec.rest.unwrap_or(ArgKey::Unknown),
+            Some(arg) => arg.key,
+            None => self.spec.rest.map_or(ArgKey::Unknown, |rest| rest.key),
         }
     }
 

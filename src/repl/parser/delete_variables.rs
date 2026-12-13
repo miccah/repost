@@ -26,15 +26,6 @@ impl CmdLineBuilder for DeleteVariablesBuilder {
             }),
         }
     }
-    #[rustfmt::skip]
-    fn usage(&self) {
-        println!("    Delete variables across all environments. If an environment is set in the REPL, only");
-        println!("    variables from that environment will be deleted.");
-        println!("\nUSAGE:\n    delete variables [name|id]...");
-        println!("\nARGS:");
-        println!("    [name|id]    Name or integer ID of the variable to delete");
-        println!("\n");
-    }
 }
 
 impl From<DeleteVariablesBuilder> for DeleteVariables {

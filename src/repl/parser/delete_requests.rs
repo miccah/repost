@@ -26,14 +26,6 @@ impl CmdLineBuilder for DeleteRequestsBuilder {
             }),
         }
     }
-    #[rustfmt::skip]
-    fn usage(&self) {
-        println!("    Delete requests by unique name.");
-        println!("\nUSAGE:\n    delete requests [name]...");
-        println!("\nARGS:");
-        println!("    [name]    Unique name of the request to delete");
-        println!("\n");
-    }
 }
 
 impl From<DeleteRequestsBuilder> for DeleteRequests {

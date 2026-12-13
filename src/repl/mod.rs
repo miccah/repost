@@ -90,9 +90,9 @@ impl Repl {
                     .await?
             }
             Command::SetWorkspace(args) => self.state.set_workspace(args.workspace).await?,
-            Command::Help(None) => parser::usage(),
-            Command::Help(Some(builder)) => {
-                builder.usage();
+            Command::Help(None) => println!("{}", parser::help(None)),
+            Command::Help(Some(kind)) => {
+                println!("{}", parser::help(Some(&kind)));
                 self.editor.set_line(String::from(
                     input.trim_end_matches("--help").trim_end_matches("-h"),
                 ));

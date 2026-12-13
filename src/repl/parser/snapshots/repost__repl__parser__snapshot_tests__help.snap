@@ -1,0 +1,166 @@
+---
+source: src/repl/parser/snapshot_tests.rs
+---
+
+USAGE:
+    [COMMAND]
+
+COMMANDS:
+    create request        Create a named HTTP request
+    create variable       Create a variable for an environment
+    print requests        Print existing requests in the workspace
+    print variables       Print existing variables in the workspace
+    print environments    Print existing environments in the workspace
+    print workspaces      Print available workspaces
+    set environment       Set the REPL's environment for variable substitution
+    set workspace         Set the REPL's workspace
+    delete requests       Delete requests
+    delete variables      Delete variables
+    help                  Print this help message
+
+----------------------------------------------------------------------------
+Create a named HTTP request
+
+    Create a named request to run. Variables may be used in the form {variable}
+    in the URL, headers, and body. If method is not provided, it will be
+    inferred from the name of the request, defaulting to GET.
+
+USAGE:
+    create request [OPTIONS] <name> <url>
+
+ARGS:
+    <name>    Name of the request
+    <url>     HTTP request URL
+
+OPTIONS:
+    -H, --header <header>    HTTP request header, as KEY: VALUE
+    -m, --method <method>    HTTP request method
+
+----------------------------------------------------------------------------
+Create a variable for an environment
+
+    Create variables for environments. Names matching those found in requests
+    will be substituted for the value in the current environment. Variables
+    marked as secret will not be printed to the screen.
+
+USAGE:
+    create variable [OPTIONS] <name> <env>=<value>...
+
+ARGS:
+    <name>           Name of the variable
+    <env>=<value>    Value for the environment
+
+FLAGS:
+    -s, --secret    Mark this variable as secret
+
+----------------------------------------------------------------------------
+Print existing requests in the workspace
+
+    Print information about requests in the current workspace. If no filters are
+    provided, all requests are printed. If one or more filters are provided, the
+    output will show requests that match any of the given filters.
+
+USAGE:
+    print requests [filter]...
+
+ARGS:
+    [filter]    Print requests matching the filter
+
+----------------------------------------------------------------------------
+Print existing variables in the workspace
+
+    Print information about variables in the current workspace. If no filters
+    are provided, all variables are printed. If one or more filters are
+    provided, the output will show variables that match any of the given
+    filters.
+
+USAGE:
+    print variables [filter]...
+
+ARGS:
+    [filter]    Print variables matching the filter
+
+----------------------------------------------------------------------------
+Print existing environments in the workspace
+
+    Environments are derived from existing variables. If no filters are
+    provided, all environments are printed. If one or more filters are provided,
+    the output will show environments that match any of the given filters.
+
+USAGE:
+    print environments [filter]...
+
+ARGS:
+    [filter]    Print environments matching the filter
+
+----------------------------------------------------------------------------
+Print available workspaces
+
+    Print a list of workspaces found in the configured data directory. A
+    workspace is where all requests and variables are stored. If no filters are
+    provided, all workspaces are printed. If one or more filters are provided,
+    the output will show workspaces that match any of the given filters.
+
+USAGE:
+    print workspaces [filter]...
+
+ARGS:
+    [filter]    Print workspaces matching the filter
+
+----------------------------------------------------------------------------
+Set the REPL's environment for variable substitution
+
+    Environments are derived from existing variables. When the REPL has an
+    environment set, the variables from that environment will be used for
+    request variable substitution.
+
+USAGE:
+    set environment [name]
+
+ARGS:
+    [name]    Name of the environment (default: clears environment)
+
+----------------------------------------------------------------------------
+Set the REPL's workspace
+
+    A workspace is where all requests and variables are stored and is written to
+    disk for persistence in the configured data directory. The 'playground'
+    workspace uses in-memory storage and will be lost when repost exits.
+
+USAGE:
+    set workspace [name]
+
+ARGS:
+    [name]    Name of the workspace (default: playground)
+
+----------------------------------------------------------------------------
+Delete requests
+
+    Delete requests by unique name.
+
+USAGE:
+    delete requests [name]...
+
+ARGS:
+    [name]    Unique name of the request to delete
+
+----------------------------------------------------------------------------
+Delete variables
+
+    Delete variables across all environments. If an environment is set in the
+    REPL, only variables from that environment will be deleted.
+
+USAGE:
+    delete variables [name]...
+
+ARGS:
+    [name]    Name or integer ID of the variable to delete
+
+----------------------------------------------------------------------------
+Print this help message
+
+    Print the list of commands. Add --help to any command for help with that
+    command.
+
+USAGE:
+    help

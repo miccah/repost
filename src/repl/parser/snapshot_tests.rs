@@ -104,3 +104,12 @@ fn walk_completions() {
     });
     snapshot("walk_completions", rendered);
 }
+
+#[test]
+fn help() {
+    let mut rendered = super::help(None);
+    for spec in super::COMMANDS {
+        rendered += &format!("\n{}\n{}", "-".repeat(76), super::help(Some(&spec.kind)));
+    }
+    snapshot("help", rendered);
+}

@@ -26,17 +26,6 @@ impl CmdLineBuilder for PrintEnvironmentsBuilder {
             }),
         }
     }
-    #[rustfmt::skip]
-    fn usage(&self) {
-        println!("    Environments are derived from existing variables. If no filters are");
-        println!("    provided, all environments are printed. If one or more more filters");
-        println!("    are provided, the output will show environments that match any of the");
-        println!("    given filters.");
-        println!("\nUSAGE:\n    print environments [filter]...");
-        println!("\nARGS:");
-        println!("    [filter]...    Print environments matching the filter");
-        println!("\n");
-    }
 }
 
 impl From<PrintEnvironmentsBuilder> for PrintEnvironments {

@@ -39,19 +39,6 @@ impl CmdLineBuilder for CreateVariableBuilder {
         self.is_secret = Some(true);
         Ok(())
     }
-    #[rustfmt::skip]
-    fn usage(&self) {
-        println!("    Create variables for environments. Names matching those found in requests will");
-        println!("    be substituted for the value in the current environment. Variables marked as secret");
-        println!("    will not be printed to the screen.");
-        println!("\nUSAGE:\n    create variable <name> <environment=value>...");
-        println!("\nARGS:");
-        println!("    <name>                    Name of the variable");
-        println!("    <environment=value>...    Value for the environment");
-        println!("\nFLAGS:");
-        println!("    --secret, -s              Mark this variable as secret");
-        println!("\n");
-    }
 }
 
 impl TryFrom<CreateVariableBuilder> for CreateVariable {
