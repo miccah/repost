@@ -11,6 +11,7 @@ use super::lex::{lex, Token};
 use super::spec::{self, CommandSpec};
 use super::{ArgKey, CommandKind, OptKey};
 use crate::error::{ParseError, ParseErrorKind};
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// What the line gave each part of the command.
@@ -63,13 +64,28 @@ pub(super) fn parse(input: &str) -> Parsed<'_> {
     };
     let (spec, n) = command_words(input, &tokens, &mut parsed.errors);
     parsed.kind = spec.map(|s| s.kind.clone());
-    if let Some(spec) = spec {
-        let mut walk = Walk::new(spec);
-        for token in &tokens[n..] {
-            walk.step(token, &mut parsed);
+    let typed: Vec<&str> = tokens[..n].iter().map(|t| t.value.as_ref()).collect();
+    // Index of the word being typed, if the line doesn't end in whitespace.
+    let open = parsed.cursor_token.as_ref().map(|_| tokens.len() - 1);
+
+    parsed.cursor = match (spec, open) {
+        // Finishing a command word, like "print var".
+        (_, Some(i)) if i < n => Some(Expect::Command(spec::next_words(&typed[..i]))),
+        // The words so far don't name a command.
+        (None, _) if open.unwrap_or(tokens.len()) == n => {
+            Some(Expect::Command(spec::next_words(&typed)))
         }
-        walk.finish(&mut parsed);
-    }
+        (None, _) => None,
+        (Some(spec), _) => {
+            let mut walk = Walk::new(spec);
+            for token in &tokens[n..] {
+                walk.step(token, &mut parsed);
+            }
+            let cursor = walk.cursor(open.is_some(), &mut parsed.cursor_token);
+            walk.finish(&mut parsed);
+            Some(cursor)
+        }
+    };
     parsed
 }
 
@@ -113,6 +129,28 @@ impl Walk {
         }
         let role = self.role(token, parsed);
         self.last = Some(role);
+    }
+
+    /// What could go at the end of the line, given whether the last word is
+    /// still being typed. For `--opt=val` the cursor token is narrowed to
+    /// the value.
+    fn cursor(&self, open: bool, token: &mut Option<Token<'_>>) -> Expect {
+        if !open {
+            return match &self.pending {
+                Some((opt, ..)) => Expect::OptValue(*opt),
+                None => Expect::Arg(self.peek_arg()),
+            };
+        }
+        match self.last {
+            Some(Role::Arg(key)) => Expect::Arg(key),
+            Some(Role::OptValue(opt)) => {
+                if let Some(t) = token.as_mut() {
+                    narrow_to_value(t);
+                }
+                Expect::OptValue(opt)
+            }
+            Some(Role::OptKey | Role::DoubleDash) | None => Expect::OptKey,
+        }
     }
 
     /// Record anything left hanging at the end of the line.
@@ -208,6 +246,21 @@ impl Walk {
         flags.push(OptKey::Help);
         flags
     }
+}
+
+/// Turn a `--opt=val` token into just its `val` part. Leaves a token
+/// that's only a value alone.
+fn narrow_to_value(token: &mut Token<'_>) {
+    if !token.raw.starts_with('-') {
+        return;
+    }
+    let (Some(raw_eq), Some((_, value))) = (token.raw.find('='), token.value.split_once('='))
+    else {
+        return;
+    };
+    token.value = Cow::Owned(value.to_string());
+    token.raw = &token.raw[raw_eq + 1..];
+    token.span.start += raw_eq + 1;
 }
 
 /// An option was given with no value after it.
@@ -366,5 +419,52 @@ mod test {
         let p = parse("c req --bogus foo -H 'a: b' bar baz");
         assert_eq!(p.matches.args.len(), 2);
         assert_eq!(p.matches.opts, [opt(OptKey::Header, "a: b")]);
+    }
+
+    /// The cursor and the word under it.
+    fn cursor(input: &str) -> (Option<Expect>, Option<&str>) {
+        let p = parse(input);
+        (p.cursor, p.cursor_token.map(|t| t.raw))
+    }
+
+    fn cmd(typed: &[&str]) -> Option<Expect> {
+        Some(Expect::Command(spec::next_words(typed)))
+    }
+
+    #[test]
+    fn cursor_in_command_words() {
+        assert_eq!(cursor(""), (cmd(&[]), None));
+        assert_eq!(cursor("cr"), (cmd(&[]), Some("cr")));
+        assert_eq!(cursor("create"), (cmd(&[]), Some("create")));
+        assert_eq!(cursor("create "), (cmd(&["create"]), None));
+        assert_eq!(cursor("p v"), (cmd(&["p"]), Some("v")));
+        assert_eq!(cursor("create foo"), (cmd(&["create"]), Some("foo")));
+        assert_eq!(cursor("create foo "), (None, None));
+        assert_eq!(cursor("foo bar"), (None, Some("bar")));
+    }
+
+    #[test]
+    fn cursor_in_args() {
+        use Expect::{Arg, OptValue};
+        let opt_key = Some(Expect::OptKey);
+        let c = |input| cursor(input);
+        assert_eq!(c("c req "), (Some(Arg(ArgKey::Name)), None));
+        assert_eq!(c("c req fo"), (Some(Arg(ArgKey::Name)), Some("fo")));
+        assert_eq!(c("c req foo "), (Some(Arg(ArgKey::Url)), None));
+        assert_eq!(c("c req foo bar "), (Some(Arg(ArgKey::Unknown)), None));
+        assert_eq!(c("c req foo -"), (opt_key.clone(), Some("-")));
+        assert_eq!(c("c req foo --he"), (opt_key.clone(), Some("--he")));
+        assert_eq!(c("c req foo -H"), (opt_key.clone(), Some("-H")));
+        assert_eq!(c("c req foo -H "), (Some(OptValue(OptKey::Header)), None));
+        assert_eq!(
+            c("c req foo -H 'Cont"),
+            (Some(OptValue(OptKey::Header)), Some("'Cont"))
+        );
+        assert_eq!(
+            c("c req foo --method=PO"),
+            (Some(OptValue(OptKey::Method)), Some("PO"))
+        );
+        assert_eq!(c("c req -- -"), (Some(Arg(ArgKey::Name)), Some("-")));
+        assert_eq!(c("c var foo "), (Some(Arg(ArgKey::EnvVal)), None));
     }
 }
