@@ -8,8 +8,9 @@
 )]
 
 use super::lex::{lex, Token};
+use super::spec::{self, CommandSpec};
 use super::{ArgKey, CommandKind, OptKey};
-use crate::error::ParseError;
+use crate::error::{ParseError, ParseErrorKind};
 
 /// What the line gave each part of the command.
 #[derive(Debug, Default, PartialEq, Clone)]
@@ -52,12 +53,52 @@ pub(super) struct Parsed<'a> {
 /// Walk `input` against `COMMANDS`.
 pub(super) fn parse(input: &str) -> Parsed<'_> {
     let tokens = lex(input);
-    Parsed {
+    let mut parsed = Parsed {
         kind: None,
         matches: Matches::default(),
         errors: Vec::new(),
         cursor: None,
         cursor_token: tokens.last().filter(|t| !t.closed).cloned(),
+    };
+    let (spec, _) = command_words(input, &tokens, &mut parsed.errors);
+    parsed.kind = spec.map(|s| s.kind.clone());
+    parsed
+}
+
+/// Match the first tokens against command words until they name a whole
+/// command. Returns the command, if any, and how many tokens were command
+/// words.
+fn command_words(
+    input: &str,
+    tokens: &[Token<'_>],
+    errors: &mut Vec<ParseError>,
+) -> (Option<&'static CommandSpec>, usize) {
+    let mut i = 0;
+    loop {
+        let typed: Vec<&str> = tokens[..i].iter().map(|t| t.value.as_ref()).collect();
+        if let Some(spec) = spec::find(&typed) {
+            return (Some(spec), i);
+        }
+        let cands = spec::next_words(&typed);
+        match tokens.get(i) {
+            Some(t)
+                if cands
+                    .iter()
+                    .any(|aliases| aliases.contains(&t.value.as_ref())) =>
+            {
+                i += 1
+            }
+            t => {
+                let (word, span) = match t {
+                    Some(t) => (t.raw, t.span.clone()),
+                    None => ("", input.len()..input.len()),
+                };
+                let names = cands.iter().map(|aliases| aliases[0]).collect();
+                let err = ParseError::new(ParseErrorKind::UnknownCommand(names), word);
+                errors.push(err.at(span));
+                return (None, i);
+            }
+        }
     }
 }
 
@@ -70,5 +111,22 @@ mod test {
         assert_eq!(parse("create re").cursor_token.map(|t| t.raw), Some("re"));
         assert_eq!(parse("create re ").cursor_token, None);
         assert_eq!(parse("").cursor_token, None);
+    }
+
+    #[test]
+    fn command_words() {
+        assert_eq!(parse("c  req foo").kind, Some(CommandKind::CreateRequest));
+        assert_eq!(parse("?").kind, Some(CommandKind::Help));
+        let p = parse("create foo bar");
+        assert_eq!(p.kind, None);
+        assert_eq!(p.errors[0].word, "foo");
+        assert_eq!(p.errors[0].span, Some(7..10));
+        assert_eq!(
+            p.errors[0].to_string(),
+            "unknown command 'foo', expected one of: request, variable"
+        );
+        let p = parse("print ");
+        assert_eq!(p.errors[0].word, "");
+        assert_eq!(p.errors[0].span, Some(6..6));
     }
 }
