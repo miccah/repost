@@ -19,6 +19,10 @@ target/release/repost: Cargo.toml $(RS_FILES)
 fmt: $(RS_FILES)
 	cargo fmt
 
+.PHONY: fmt-check
+fmt-check:
+	cargo fmt --check
+
 .PHONY: clippy
 clippy:
 	cargo clippy --all-targets -- -D warnings
