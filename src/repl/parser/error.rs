@@ -1,11 +1,5 @@
-use super::CommandKey;
 use crate::error::{ParseError, ParseErrorKind};
 use std::ops::Range;
-
-/// Names to show for a set of command keys: the first alias of each.
-pub(super) fn names(keys: &[CommandKey]) -> Vec<&'static str> {
-    keys.iter().map(|k| k.completions()[0]).collect()
-}
 
 /// Byte range of `word` within `line`, when `word` is a slice of `line`.
 pub(super) fn span_in(line: &str, word: &str) -> Option<Range<usize>> {

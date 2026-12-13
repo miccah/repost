@@ -2,10 +2,10 @@
 source: src/repl/parser/snapshot_tests.rs
 ---
 ""
-  => Err(missing command, expected one of: help, create, print, set, delete)
+  => Err(missing command, expected one of: create, print, set, delete, help)
 
 "foo"
-  => Err(unknown command 'foo', expected one of: help, create, print, set, delete)
+  => Err(unknown command 'foo', expected one of: create, print, set, delete, help)
 
 "create"
   => Err(missing command, expected one of: request, variable)

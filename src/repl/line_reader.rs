@@ -102,13 +102,8 @@ impl Completer for CommandCompleter {
         let candidates = match (builder, completion) {
             (_, Some((_, Completion::Command(cmds)))) => cmds
                 .iter()
-                .filter_map(|cmd| {
-                    cmd.completions()
-                        .iter()
-                        .find(|cand| cand.starts_with(prefix))
-                })
+                .filter_map(|aliases| aliases.iter().find(|cand| cand.starts_with(prefix)))
                 .copied()
-                .filter(|cand| cand.starts_with(prefix))
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),

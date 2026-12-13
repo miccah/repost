@@ -96,20 +96,6 @@ macro_rules! commands {
                     .find(|spec| spec.kind == *self)
                     .expect("every command kind has a spec")
             }
-            fn parse(input: &str) -> Result<(&str, Self), ()> {
-                'main: for spec in COMMANDS {
-                    let mut input = input;
-                    for aliases in spec.words {
-                        input = strip_leading_space(input);
-                        input = match parse_literal(input, aliases) {
-                            Ok((input, _)) => input,
-                            _ => continue 'main,
-                        }
-                    }
-                    return Ok((input, spec.kind.to_owned()));
-                }
-                Err(())
-            }
         }
 
         #[derive(Debug, PartialEq, Clone)]
@@ -197,12 +183,6 @@ macro_rules! command_keys {
                     $($( CommandKey::$key => &$lits, )*)*
                 }
             }
-            fn parse<'a>(&'a self, input: &'a str) -> IResult<'a, Self> {
-                map(
-                    |i| parse_literal(i, self.completions()),
-                    |_| self.to_owned(),
-                )(input)
-            }
         }
     }
 }
@@ -259,60 +239,6 @@ macro_rules! opt_keys {
                 Err(nom::Err::Error(NomError::default()))
             }
         }
-    }
-}
-
-macro_rules! command_parsing {
-    ($($( $key:ident => [ $($( $subkey:ident )+$(,)?)* ] )+$(,)?)*) => {
-        // TODO: HashMap of CommandKey => &[CommandKey]
-        const CMDS: &'static [CommandKey] = &[ $($( CommandKey::$key, )*)* ];
-
-        /// Commands that can follow `key`.
-        fn sub_commands(key: &CommandKey) -> &'static [CommandKey] {
-            match key {
-                $($( CommandKey::$key => &[ $($( CommandKey::$subkey, )*)* ], )*)*
-                _ => &[],
-            }
-        }
-
-        fn parse_command_kind(
-            input: &str,
-            completion: bool,
-        ) -> Result<(&str, CommandKind), Option<(&str, Completion)>> {
-            let input = strip_leading_space(input);
-            // Happy case.
-            if let Ok((rest, cmd)) = CommandKind::parse(input) {
-                if !(completion && rest.len() == 0) {
-                    return Ok((strip_leading_space(rest), cmd));
-                }
-            }
-
-            // Error case. Figure out what the completion should be.
-            if input.len() == 0 {
-                return Err(Some((input, Completion::Command(CMDS))));
-            }
-
-            let (rest, cmd) = match CMDS.iter().filter_map(|cmd| cmd.parse(input).ok()).next() {
-                Some((rest, cmd)) => (rest, cmd),
-                None => {
-                    return Err(match terminated(word, space1)(input) {
-                        Ok(_) => None,
-                        _ => Some((input, Completion::Command(CMDS))),
-                    })
-                }
-            };
-
-            let (rest, _) =
-                space1(rest).map_err(|_: nom::Err<NomError<_>>| (input, Completion::Command(CMDS)))?;
-
-            let sub_cmds = sub_commands(&cmd);
-
-            Err(match terminated(word, space1)(rest) {
-                Ok(_) => None,
-                _ => Some((rest, Completion::Command(sub_cmds))),
-            })
-        }
-
     }
 }
 
@@ -399,13 +325,60 @@ commands!(
     },
 );
 
-command_parsing!(
-    Help => [],
-    Create => [Request, Variable],
-    Print => [Requests, Variables, Environments, Workspaces],
-    Set => [Environment, Workspace],
-    Delete => [Requests, Variables],
-);
+/// The command words at the start of a line.
+struct CommandWords<'a> {
+    /// The words that matched, as typed.
+    typed: Vec<&'a str>,
+    /// The command they name, if they name a whole one.
+    spec: Option<&'static CommandSpec>,
+    /// The line after the matched words, without leading space.
+    rest: &'a str,
+}
+
+/// Match words from the start of `input` against `COMMANDS` until they
+/// name a command or stop matching.
+fn match_command(input: &str) -> CommandWords<'_> {
+    let mut typed = Vec::new();
+    let mut rest = strip_leading_space(input);
+    loop {
+        let spec = spec::find(&typed);
+        let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = &rest[..len];
+        let matches = !word.is_empty()
+            && spec::next_words(&typed)
+                .iter()
+                .any(|aliases| aliases.contains(&word));
+        if spec.is_some() || !matches {
+            return CommandWords { typed, spec, rest };
+        }
+        typed.push(word);
+        rest = strip_leading_space(&rest[len..]);
+    }
+}
+
+fn parse_command_kind(
+    input: &str,
+    completion: bool,
+) -> Result<(&str, CommandKind), Option<(&str, Completion)>> {
+    let m = match_command(input);
+    // Completing the last command word itself, e.g. "print var".
+    if completion && m.rest.is_empty() && !input.ends_with(char::is_whitespace) {
+        if let Some((last, before)) = m.typed.split_last() {
+            return Err(Some((last, Completion::Command(spec::next_words(before)))));
+        }
+    }
+    if let Some(spec) = m.spec {
+        return Ok((m.rest, spec.kind.clone()));
+    }
+    // A word that didn't match, followed by more: nothing to complete.
+    if m.rest.contains(char::is_whitespace) {
+        return Err(None);
+    }
+    Err(Some((
+        m.rest,
+        Completion::Command(spec::next_words(&m.typed)),
+    )))
+}
 
 command_keys!(
     Help => ["help", "h", "what", "wut", "?"],
@@ -481,7 +454,8 @@ pub(super) enum Completion {
     Arg(ArgKey),
     OptKey,
     OptValue(OptKey),
-    Command(&'static [CommandKey]),
+    /// Aliases for each word that could go here.
+    Command(Vec<&'static [&'static str]>),
 }
 
 fn word(input: &str) -> IResult<'_, &str> {
@@ -525,23 +499,11 @@ fn strip_leading_space(s: &str) -> &str {
 /// Error for a line whose command words don't match: walk the words that
 /// do, then point at the first one that doesn't.
 fn unknown_command(input: &str) -> ParseError {
-    let mut cands = CMDS;
-    let mut rest = strip_leading_space(input);
-    loop {
-        let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let (word, after) = rest.split_at(len);
-        match cands.iter().find(|key| key.parse(word).is_ok()) {
-            Some(key) if !word.is_empty() => {
-                cands = sub_commands(key);
-                rest = strip_leading_space(after);
-            }
-            _ => {
-                let start = input.len() - rest.len();
-                return ParseError::new(ParseErrorKind::UnknownCommand(error::names(cands)), word)
-                    .at(start..start + len);
-            }
-        }
-    }
+    let m = match_command(input);
+    let len = m.rest.find(char::is_whitespace).unwrap_or(m.rest.len());
+    let start = input.len() - m.rest.len();
+    let names = spec::next_words(&m.typed).iter().map(|w| w[0]).collect();
+    ParseError::new(ParseErrorKind::UnknownCommand(names), &m.rest[..len]).at(start..start + len)
 }
 
 /// A required argument wasn't given.
@@ -566,16 +528,6 @@ fn locate(err: Error, input: &str) -> Error {
         }
         err => err,
     }
-}
-
-fn parse_literal<'a>(input: &'a str, aliases: &'static [&'static str]) -> IResult<'a, &'a str> {
-    for alias in aliases.iter().cloned() {
-        let result = terminated(tag(alias), eow)(input);
-        if result.is_ok() {
-            return result;
-        }
-    }
-    Err(nom::Err::Error(NomError::default()))
 }
 
 fn parse_subcommand<'a, B>(
@@ -720,16 +672,6 @@ mod test {
     use super::create_request::*;
     use super::NomError;
     use super::*;
-
-    #[test]
-    fn test_print() {
-        let print = |i| parse_literal(i, CommandKey::Print.completions());
-        assert_eq!(print("print"), Ok(("", "print")));
-        assert_eq!(print("get"), Ok(("", "get")));
-        assert_eq!(print("show"), Ok(("", "show")));
-        assert_eq!(print("p"), Ok(("", "p")));
-        assert!(print("gets").is_err());
-    }
 
     #[test]
     fn test_header() {
@@ -1025,16 +967,16 @@ mod test {
             parse_command_kind("create foo", false),
             Err(Some((
                 "foo",
-                Completion::Command(&[CommandKey::Request, CommandKey::Variable])
+                Completion::Command(spec::next_words(&["create"]))
             )))
         );
         assert_eq!(
             parse_command_kind("foo", false),
-            Err(Some(("foo", Completion::Command(super::CMDS))))
+            Err(Some(("foo", Completion::Command(spec::next_words(&[])))))
         );
         assert_eq!(
             parse_command_kind("", false),
-            Err(Some(("", Completion::Command(super::CMDS))))
+            Err(Some(("", Completion::Command(spec::next_words(&[])))))
         );
         assert_eq!(parse_command_kind("create foo ", false), Err(None));
         assert_eq!(parse_command_kind("foo bar", false), Err(None));

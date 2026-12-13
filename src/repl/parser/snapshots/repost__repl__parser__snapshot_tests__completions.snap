@@ -2,23 +2,23 @@
 source: src/repl/parser/snapshot_tests.rs
 ---
 ""
-  => Some(("", Command([Help, Create, Print, Set, Delete])))
+  => Some(("", Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])))
      None
 
 "c"
-  => Some(("c", Command([Help, Create, Print, Set, Delete])))
+  => Some(("c", Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])))
      None
 
 "create"
-  => Some(("create", Command([Help, Create, Print, Set, Delete])))
+  => Some(("create", Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])))
      None
 
 "create "
-  => Some(("", Command([Request, Variable])))
+  => Some(("", Command([["request", "req", "r"], ["variable", "var", "v"]])))
      None
 
 "create re"
-  => Some(("re", Command([Request, Variable])))
+  => Some(("re", Command([["request", "req", "r"], ["variable", "var", "v"]])))
      None
 
 "create request "
