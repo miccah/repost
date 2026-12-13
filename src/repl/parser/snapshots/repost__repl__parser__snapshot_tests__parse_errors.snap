@@ -1,0 +1,44 @@
+---
+source: src/repl/parser/snapshot_tests.rs
+---
+""
+  => Err(ParseError: parse_command error)
+
+"foo"
+  => Err(ParseError: parse_command error)
+
+"create"
+  => Err(ParseError: parse_command error)
+
+"create foo"
+  => Err(ParseError: parse_command error)
+
+"create request"
+  => Err(ParseError: Missing required argument: NAME)
+
+"create request foo"
+  => Err(ParseError: Missing required argument: URL)
+
+"create request foo bar baz"
+  => Err(ParseError: invalid argument)
+
+"create request foo bar --bogus"
+  => Err(ParseError: invalid option)
+
+"create request foo bar --foo-bar"
+  => Err(ParseError: unknown)
+
+"create request foo bar -H"
+  => Err(ParseError: unknown)
+
+"create request foo bar -H --x"
+  => Err(ParseError: unknown)
+
+"create request foo 'bar"
+  => Err(ParseError: unknown)
+
+"create variable foo"
+  => Err(ParseError: Expected at least one ENV=VAL argument)
+
+"delete requests --nope"
+  => Err(ParseError: invalid argument)

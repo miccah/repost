@@ -1,0 +1,76 @@
+---
+source: src/repl/parser/snapshot_tests.rs
+---
+""
+  => Some(("", Command([Help, Create, Print, Set, Delete])))
+     None
+
+"c"
+  => Some(("c", Command([Help, Create, Print, Set, Delete])))
+     None
+
+"create"
+  => Some(("create", Command([Help, Create, Print, Set, Delete])))
+     None
+
+"create "
+  => Some(("", Command([Request, Variable])))
+     None
+
+"create re"
+  => Some(("re", Command([Request, Variable])))
+     None
+
+"create request "
+  => Some(("", Arg(Name)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: None, url: None, method: None, headers: [], body: None }))
+
+"create request foo"
+  => Some(("foo", Arg(Name)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: None, url: None, method: None, headers: [], body: None }))
+
+"create request foo "
+  => Some(("", Arg(Url)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: None, method: None, headers: [], body: None }))
+
+"create request foo -"
+  => Some(("-", OptKey))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: None, method: None, headers: [], body: None }))
+
+"create request foo -H "
+  => Some(("", OptValue(Header)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: None, method: None, headers: [], body: None }))
+
+"create request foo -H 'Cont"
+  => Some(("'Cont", OptValue(Header)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: None, method: None, headers: [], body: None }))
+
+"create request foo --method "
+  => Some(("", OptValue(Method)))
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: None, method: None, headers: [], body: None }))
+
+"create request foo bar "
+  => None
+     Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: Some("bar"), method: None, headers: [], body: None }))
+
+"create request foo bar baz "
+  => Err(ParseError: invalid argument)
+
+"create variable foo "
+  => Some(("", Arg(Unknown)))
+     Some(CreateVariableBuilder(CreateVariableBuilder { name: Some("foo"), env_vals: [], is_secret: None }))
+
+"create variable foo prod="
+  => Some(("prod=", Arg(Unknown)))
+     Some(CreateVariableBuilder(CreateVariableBuilder { name: Some("foo"), env_vals: [], is_secret: None }))
+
+"print requests "
+  => Some(("", Arg(Unknown)))
+     Some(PrintRequestsBuilder(PrintRequestsBuilder { filters: [] }))
+
+"set environment "
+  => Some(("", Arg(Name)))
+     Some(SetEnvironmentBuilder(SetEnvironmentBuilder { environment: None }))
+
+"help "
+  => Err(ParseError: help)

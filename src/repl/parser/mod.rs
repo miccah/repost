@@ -9,6 +9,8 @@ mod print_variables;
 mod print_workspaces;
 mod set_environment;
 mod set_workspace;
+#[cfg(test)]
+mod snapshot_tests;
 
 use crate::error::Error;
 use error::{IResult, ParseError, ParseErrorKind};

@@ -17,6 +17,7 @@
         buildInputs = [ pkgs.openssl ];
         packages = with pkgs; [
           cargo
+          cargo-insta
           clippy
           rustc
           rustfmt

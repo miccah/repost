@@ -30,3 +30,6 @@ missing_docs = "warn"
 
 [lints.clippy]
 unwrap_used = "warn"
+
+[dev-dependencies]
+insta = "1.49.0"
