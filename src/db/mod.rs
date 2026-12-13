@@ -184,7 +184,7 @@ mod test {
     #[tokio::test]
     async fn test_var_get_set() {
         let db = test_db().await;
-        let var = Variable::new("foo", "env", "value", "source");
+        let var = Variable::new("foo", "env", "value", false, "source");
         var.clone().save(db.pool()).await.expect("could not set");
 
         let got: DbVariable = sqlx::query_as("SELECT * FROM variables")
