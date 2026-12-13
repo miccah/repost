@@ -23,14 +23,6 @@ mod spec;
 mod walk;
 
 use crate::error::{Error, ParseError, ParseErrorKind};
-use error::{IResult, NomError};
-use nom::{
-    branch::alt,
-    bytes::complete::{escaped, tag, take},
-    character::complete::{alphanumeric1, none_of, one_of, space0, space1},
-    combinator::{cut, eof, peek, recognize, verify},
-    sequence::{delimited, terminated},
-};
 use spec::{ArgSpec, CommandSpec};
 
 pub(super) use create_request::CreateRequest;
@@ -174,59 +166,20 @@ macro_rules! opt_keys {
     ($( $key:ident => ($lits:expr, $help:literal) ),+ $(,)?) => {
         #[derive(Debug, PartialEq, Copy, Clone)]
         pub(crate) enum OptKey {
-            Unknown,
             $( $key, )+
         }
 
         impl OptKey {
             pub(crate) fn completions(&self) -> &'static [&'static str] {
                 match &self {
-                    OptKey::Unknown => &[],
                     $( OptKey::$key => &$lits, )+
                 }
             }
             /// One line for the OPTIONS or FLAGS section of help.
             pub(crate) fn help(&self) -> &'static str {
                 match self {
-                    OptKey::Unknown => "",
                     $( OptKey::$key => $help, )+
                 }
-            }
-            fn parse<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
-                if *self == OptKey::Unknown {
-                    // TODO: Parse value too.
-                    return cut(recognize(delimited(
-                        alt((tag("--"), tag("-"))),
-                        alphanumeric1,
-                        eoo,
-                    )))(input);
-                }
-                for variant in self.completions() {
-                    if let Ok((rest, _)) = terminated(tag(*variant), eoo)(input) {
-                        let (rest, sep) = cut(alt((space1, tag("="))))(rest)?;
-                        return match sep {
-                            "=" => cut(word)(rest),
-                            _ => cut(verify(word, |s: &str| !s.starts_with('-')))(rest),
-                        };
-                    }
-                }
-                Err(nom::Err::Error(NomError::default()))
-            }
-            fn parse_flag<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
-                if *self == OptKey::Unknown {
-                    return cut(recognize(delimited(
-                        alt((tag("--"), tag("-"))),
-                        alphanumeric1,
-                        eoo,
-                    )))(input);
-                }
-                for variant in self.completions() {
-                    let ret = terminated(tag(*variant), eow)(input);
-                    if ret.is_ok() {
-                        return ret;
-                    }
-                }
-                Err(nom::Err::Error(NomError::default()))
             }
         }
     }
@@ -404,44 +357,6 @@ impl ArgKey {
     }
 }
 
-fn word(input: &str) -> IResult<'_, &str> {
-    // return an error if the input is empty
-    take(1_usize)(input)?;
-
-    let esc_single = escaped(none_of("\\'"), '\\', tag("'"));
-    let esc_double = escaped(none_of("\\\""), '\\', tag("\""));
-    let esc_space = escaped(none_of("\\ \t'\""), '\\', one_of(" \t'\""));
-    alt((
-        terminated(
-            delimited(tag("'"), alt((esc_single, tag(""))), tag("'")),
-            eow,
-        ),
-        terminated(
-            delimited(tag("\""), alt((esc_double, tag(""))), tag("\"")),
-            eow,
-        ),
-        terminated(esc_space, eow),
-    ))(input)
-}
-
-fn eol(input: &str) -> IResult<'_, &str> {
-    alt((terminated(tag("--"), eow), eof))(input)
-}
-
-fn eow(input: &str) -> IResult<'_, &str> {
-    peek(alt((space1, eof)))(input)
-}
-
-fn eoo(input: &str) -> IResult<'_, &str> {
-    peek(alt((space1, tag("="), eof)))(input)
-}
-
-fn strip_leading_space(s: &str) -> &str {
-    space0::<_, NomError<&str>>(s)
-        .expect("stripping leading whitespace")
-        .0
-}
-
 /// A required argument wasn't given.
 fn missing(arg: ArgKey) -> Error {
     ParseError::new(ParseErrorKind::MissingArg(arg.label()), "").into()
@@ -507,29 +422,5 @@ mod test {
             let span = err.span.unwrap_or_else(|| panic!("{input:?} has no span"));
             assert_eq!(&input[span], pointed, "{input:?}");
         }
-    }
-
-    #[test]
-    fn test_header() {
-        let tests = &[
-            ("-H foo", "foo"),
-            ("-H foo", "foo"),
-            ("--header foo", "foo"),
-            ("-H=foo", "foo"),
-            ("--header=foo", "foo"),
-            ("--header=--foo", "--foo"),
-            ("-H=--foo", "--foo"),
-        ];
-        let opt_header = |input: &'static str| OptKey::Header.parse(input);
-        for (input, expected) in tests {
-            assert_eq!(opt_header(input), Ok(("", *expected)));
-        }
-        assert!(opt_header("-H").is_err());
-        assert!(opt_header("--header").is_err());
-        assert!(opt_header("--header ").is_err());
-        assert!(opt_header("--header=").is_err());
-        assert!(opt_header("--header -H").is_err());
-        assert!(opt_header("--header --foo").is_err());
-        assert!(opt_header("--oops").is_err());
     }
 }
