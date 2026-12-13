@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs the `make check` gate, entering the nix dev shell if needed.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if [ -n "$IN_NIX_SHELL" ]; then
+    exec make check
+fi
+exec nix develop --command make check
