@@ -14,6 +14,7 @@ mod set_environment;
 mod set_workspace;
 #[cfg(test)]
 mod snapshot_tests;
+mod spec;
 
 use crate::error::{Error, ParseError, ParseErrorKind};
 use error::{IResult, NomError, NomErrorKind};
