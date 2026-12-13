@@ -23,6 +23,21 @@ impl ReplState {
         }
     }
 
+    /// Width of the prompt on screen, without color codes.
+    pub(super) fn prompt_width(&self) -> usize {
+        let mut width = 0;
+        let prompt = self.prompt();
+        let mut chars = prompt.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                chars.by_ref().find(|c| c.is_ascii_alphabetic());
+            } else {
+                width += 1;
+            }
+        }
+        width
+    }
+
     pub(super) async fn set_workspace(&mut self, workspace: Option<String>) -> Result<()> {
         let workspace = workspace.unwrap_or_else(|| String::from("playground"));
         if self.db.name() == workspace {

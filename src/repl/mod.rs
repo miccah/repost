@@ -8,10 +8,11 @@ pub use config::ReplConfig;
 use crate::cmd::Cmd;
 use crate::db::models::Environment;
 use crate::db::{Db, DisplayTable};
-use crate::error::Result;
+use crate::error::{Error, ParseError, Result};
 use line_reader::LineReader;
 use parser::Command;
 use state::ReplState;
+use std::ops::Range;
 
 /// Repl object for handling readline editing, a database,
 /// and executing commands.
@@ -44,8 +45,21 @@ impl Repl {
         self.editor.read_line(input, self.state.prompt().as_ref())
     }
 
-    /// Execute a command line.
+    /// Execute a command line. On a parse error, print a caret under the
+    /// offending word of the line the user just typed.
     pub async fn execute(&mut self, input: &str) -> Result<()> {
+        let indent = self.state.prompt_width();
+        let result = self.run(input).await;
+        if let Err(Error::Parse(ParseError {
+            span: Some(span), ..
+        })) = &result
+        {
+            eprintln!("{}", caret(indent, input, span));
+        }
+        result
+    }
+
+    async fn run(&mut self, input: &str) -> Result<()> {
         let cmd = Cmd::new(&self.state.db);
         match parser::parse_command(input)? {
             Command::CreateRequest(args) => cmd.create_request(args.try_into()?).await?,
@@ -124,6 +138,13 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> DisplayTable for RowHighlighter<T, F> {
     }
 }
 
+/// A line of `^` under `span` of `input`, shifted right by `indent` columns.
+fn caret(indent: usize, input: &str, span: &Range<usize>) -> String {
+    let start = input.get(..span.start).map_or(0, |s| s.chars().count());
+    let len = input.get(span.clone()).map_or(0, |s| s.chars().count());
+    format!("{}{}", " ".repeat(indent + start), "^".repeat(len.max(1)))
+}
+
 impl<T: DisplayTable, F: Fn(&T) -> bool> RowHighlighter<T, F> {
     fn new(rows: Vec<T>, predicate: F) -> Self {
         let column_index = T::HEADER.iter().position(|&s| s == "name").unwrap_or(0);
@@ -133,5 +154,17 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> RowHighlighter<T, F> {
             color: comfy_table::Color::Green,
             predicate,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::caret;
+
+    #[test]
+    fn caret_under_span() {
+        assert_eq!(caret(4, "c r foo --x", &(8..11)), "            ^^^");
+        assert_eq!(caret(0, "c r", &(3..3)), "   ^");
+        assert_eq!(caret(0, "é --x", &(3..6)), "  ^^^");
     }
 }
