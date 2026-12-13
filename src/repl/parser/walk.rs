@@ -25,6 +25,41 @@ pub(super) struct Matches {
     pub(super) flags: Vec<OptKey>,
 }
 
+impl Matches {
+    /// The first value given for positional `key`.
+    pub(super) fn arg(&self, key: ArgKey) -> Option<String> {
+        self.arg_values(key).into_iter().next()
+    }
+
+    /// Every value given for positional `key`, in order.
+    pub(super) fn arg_values(&self, key: ArgKey) -> Vec<String> {
+        values(&self.args, key)
+    }
+
+    /// The last value given for option `key`.
+    pub(super) fn opt(&self, key: OptKey) -> Option<String> {
+        self.opt_values(key).pop()
+    }
+
+    /// Every value given for option `key`, in order.
+    pub(super) fn opt_values(&self, key: OptKey) -> Vec<String> {
+        values(&self.opts, key)
+    }
+
+    /// Whether flag `key` was given.
+    pub(super) fn flag(&self, key: OptKey) -> bool {
+        self.flags.contains(&key)
+    }
+}
+
+fn values<K: PartialEq>(pairs: &[(K, String)], key: K) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(k, _)| *k == key)
+        .map(|(_, v)| v.clone())
+        .collect()
+}
+
 /// What could go at the end of the line.
 #[derive(Debug, PartialEq, Clone)]
 pub(super) enum Expect {
@@ -582,5 +617,35 @@ mod test {
         assert_eq!(p.matches.args[0], arg(ArgKey::Name, "foo"));
         assert_eq!(p.cursor, Some(Expect::Arg(ArgKey::EnvVal)));
         assert_eq!(p.cursor_token.map(|t| t.raw), Some("prod="));
+    }
+
+    #[test]
+    fn commands_from_matches() {
+        use super::super::{CreateRequest, CreateVariable, DeleteRequests, SetEnvironment};
+        let m = |line: &str| parse(line).matches;
+        let err = |r: Result<CreateRequest, crate::error::Error>| r.map_err(|e| e.to_string());
+
+        let req = CreateRequest::try_from(m("c req -H 'a: b' -m PUT foo url")).unwrap();
+        assert_eq!((req.name.as_str(), req.url.as_str()), ("foo", "url"));
+        assert_eq!(
+            (req.method, req.headers),
+            (Some("PUT".into()), vec!["a: b".into()])
+        );
+        assert_eq!(
+            err(CreateRequest::try_from(m("c req foo"))),
+            Err("missing argument <url>".into())
+        );
+        assert_eq!(
+            err(CreateRequest::try_from(m("c req -H nope foo url"))),
+            Err("invalid value 'nope', expected KEY: VALUE".into())
+        );
+
+        let var = CreateVariable::try_from(m("c var -s foo a=1 b=2")).unwrap();
+        assert_eq!((var.env_vals.len(), var.is_secret), (2, true));
+        assert!(CreateVariable::try_from(m("c var foo")).is_err());
+        assert!(CreateVariable::try_from(m("c var foo a")).is_err());
+
+        assert_eq!(DeleteRequests::from(m("rm r a b")).names, ["a", "b"]);
+        assert_eq!(SetEnvironment::from(m("set env")).environment, None);
     }
 }

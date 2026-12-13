@@ -1,4 +1,5 @@
 use super::error::{NomError, NomErrorKind};
+use super::walk::Matches;
 use super::{ArgKey, CmdLineBuilder};
 use crate::cmd;
 
@@ -46,5 +47,13 @@ impl From<DeleteRequestsBuilder> for DeleteRequests {
 impl From<DeleteRequests> for cmd::DeleteRequestsArgs {
     fn from(args: DeleteRequests) -> Self {
         Self { names: args.names }
+    }
+}
+
+impl From<Matches> for DeleteRequests {
+    fn from(matches: Matches) -> Self {
+        Self {
+            names: matches.arg_values(ArgKey::Name),
+        }
     }
 }

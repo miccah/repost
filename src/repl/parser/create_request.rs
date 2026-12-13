@@ -1,4 +1,5 @@
 use super::error::{NomError, NomErrorKind};
+use super::walk::Matches;
 use super::{invalid, missing, ArgKey, CmdLineBuilder, Completion, OptKey};
 use crate::cmd;
 use crate::error::Error;
@@ -91,6 +92,29 @@ impl TryFrom<CreateRequestBuilder> for CreateRequest {
             headers: builder.headers,
             method: builder.method,
             body: builder.body,
+        })
+    }
+}
+
+impl TryFrom<Matches> for CreateRequest {
+    type Error = Error;
+    fn try_from(matches: Matches) -> Result<Self, Self::Error> {
+        let name = matches
+            .arg(ArgKey::Name)
+            .ok_or_else(|| missing(ArgKey::Name))?;
+        let url = matches
+            .arg(ArgKey::Url)
+            .ok_or_else(|| missing(ArgKey::Url))?;
+        let headers = matches.opt_values(OptKey::Header);
+        if let Some(bad) = headers.iter().find(|h| !h.contains(':')) {
+            return Err(invalid("KEY: VALUE", bad.clone()));
+        }
+        Ok(CreateRequest {
+            name,
+            url,
+            method: matches.opt(OptKey::Method),
+            headers,
+            body: None,
         })
     }
 }

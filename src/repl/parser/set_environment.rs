@@ -1,4 +1,5 @@
 use super::error::{NomError, NomErrorKind};
+use super::walk::Matches;
 use super::{ArgKey, CmdLineBuilder};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -40,6 +41,14 @@ impl From<SetEnvironmentBuilder> for SetEnvironment {
     fn from(builder: SetEnvironmentBuilder) -> Self {
         SetEnvironment {
             environment: builder.environment,
+        }
+    }
+}
+
+impl From<Matches> for SetEnvironment {
+    fn from(matches: Matches) -> Self {
+        Self {
+            environment: matches.arg(ArgKey::Name),
         }
     }
 }

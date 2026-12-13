@@ -1,4 +1,5 @@
 use super::error::{NomError, NomErrorKind};
+use super::walk::Matches;
 use super::{invalid, missing, ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 use crate::error::Error;
@@ -66,6 +67,27 @@ impl TryFrom<CreateVariableBuilder> for CreateVariable {
             name,
             env_vals: builder.env_vals,
             is_secret: builder.is_secret.unwrap_or(false),
+        })
+    }
+}
+
+impl TryFrom<Matches> for CreateVariable {
+    type Error = Error;
+    fn try_from(matches: Matches) -> Result<Self, Self::Error> {
+        let name = matches
+            .arg(ArgKey::Name)
+            .ok_or_else(|| missing(ArgKey::Name))?;
+        let env_vals = matches.arg_values(ArgKey::EnvVal);
+        if env_vals.is_empty() {
+            return Err(missing(ArgKey::EnvVal));
+        }
+        if let Some(bad) = env_vals.iter().find(|ev| !ev.contains('=')) {
+            return Err(invalid("ENV=VALUE", bad.clone()));
+        }
+        Ok(CreateVariable {
+            name,
+            env_vals,
+            is_secret: matches.flag(OptKey::Secret),
         })
     }
 }

@@ -1,4 +1,5 @@
 use super::error::{NomError, NomErrorKind};
+use super::walk::Matches;
 use super::{ArgKey, CmdLineBuilder};
 use crate::cmd;
 
@@ -48,6 +49,14 @@ impl From<DeleteVariables> for cmd::DeleteVariablesArgs {
     fn from(args: DeleteVariables) -> Self {
         Self {
             name_or_ids: args.name_or_ids,
+        }
+    }
+}
+
+impl From<Matches> for DeleteVariables {
+    fn from(matches: Matches) -> Self {
+        Self {
+            name_or_ids: matches.arg_values(ArgKey::Name),
         }
     }
 }
