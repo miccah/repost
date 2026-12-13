@@ -10,7 +10,7 @@ use sqlx::{
     Sqlite, SqlitePool,
 };
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// Db object for describing the current workspace and storing all
 /// data in. This struct uses a sqlite database to store objects to.
@@ -163,7 +163,7 @@ pub(crate) use vec_into;
 #[cfg(test)]
 mod test {
     use super::models::{
-        Action, ActionKind, DbAction, DbRequest, DbVariable, Environment, Request, Variable,
+        Action, ActionKind, DbAction, DbRequest, DbVariable, Request, Variable,
     };
     use super::Db;
     use std::convert::TryInto;

@@ -1,7 +1,7 @@
 use crate::error::Result;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub struct ReplConfig {

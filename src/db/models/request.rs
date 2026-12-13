@@ -1,5 +1,4 @@
 use super::variable::VarString;
-use super::DisplayTable;
 use crate::error::Error;
 use reqwest::{Body, Method};
 use serde_json;
@@ -114,6 +113,7 @@ impl Request {
 
     /// Set the request body to exact data.
     /// This function is recommended if you don't intend to use variables in the request body.
+    #[expect(dead_code, reason = "blob bodies are not exposed in the REPL yet")]
     pub fn body_raw<B>(mut self, body: B) -> Self
     where
         B: Into<Body>,

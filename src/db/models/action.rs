@@ -1,10 +1,7 @@
-use super::variable::VarString;
-use super::DisplayTable;
 use crate::error::Error;
-use reqwest::{Body, Method};
 use serde_json;
 use sqlx::{FromRow, SqlitePool};
-use std::convert::{TryFrom, TryInto};
+use std::convert::TryFrom;
 
 #[derive(Debug, FromRow, PartialEq)]
 /// Database representation of an Action

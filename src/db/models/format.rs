@@ -1,5 +1,4 @@
-use comfy_table::{Cell, Table};
-use std::fmt::{self, Display, Formatter};
+use comfy_table::Table;
 use std::io;
 
 pub const TABLE_FORMAT: &'static str = "||--+-++|    ++++++";
@@ -10,9 +9,6 @@ pub trait DisplayTable {
     fn build(&self, table: &mut Table);
     fn print(&self) {
         self.print_with_header(Self::HEADER)
-    }
-    fn write(&self, w: impl io::Write) -> Result<(), io::Error> {
-        self.write_with_header(w, Self::HEADER)
     }
     fn print_with_header(&self, header: &'static [&'static str]) {
         self.write_with_header(io::stdout(), header)

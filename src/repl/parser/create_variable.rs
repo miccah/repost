@@ -1,5 +1,5 @@
 use super::error::{ParseError, ParseErrorKind};
-use super::{ArgKey, CmdLineBuilder, Completion, OptKey};
+use super::{ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 use crate::error::Error;
 
@@ -32,7 +32,7 @@ impl CmdLineBuilder for CreateVariableBuilder {
             }),
         }
     }
-    fn add_flag<S: Into<String>>(&mut self, key: OptKey) -> Result<(), ParseError<S>> {
+    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), ParseError<S>> {
         self.is_secret = Some(true);
         Ok(())
     }

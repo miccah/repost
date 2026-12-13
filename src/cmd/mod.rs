@@ -115,16 +115,19 @@ pub struct CreateVariableArgs {
 
 #[derive(Debug)]
 pub struct GetRequestsArgs {
+    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
 pub struct GetVariablesArgs {
+    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
 pub struct GetEnvironmentsArgs {
+    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 

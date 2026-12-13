@@ -1,4 +1,4 @@
-use rustyline::completion::{Candidate, Completer, Pair};
+use rustyline::completion::{Completer, Pair};
 use rustyline::config::OutputStreamType;
 use rustyline::{
     error::ReadlineError, CompletionType, Config, Context, EditMode, Editor,
@@ -188,7 +188,7 @@ impl CommandCompleter {
     async fn create_request(
         &self,
         prefix: &str,
-        builder: parser::CreateRequestBuilder,
+        _builder: parser::CreateRequestBuilder,
         completion: Completion,
     ) -> Result<Vec<SmartCompletion>> {
         match completion {

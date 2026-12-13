@@ -1,5 +1,5 @@
 use super::error::{ParseError, ParseErrorKind};
-use super::{ArgKey, CmdLineBuilder, Completion, OptKey};
+use super::{ArgKey, CmdLineBuilder, OptKey};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct PrintWorkspaces {

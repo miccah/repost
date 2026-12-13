@@ -1,4 +1,4 @@
-use sqlx::{Error, FromRow, SqlitePool};
+use sqlx::FromRow;
 
 #[derive(Debug, PartialEq, Eq, FromRow, Clone)]
 pub struct Environment {

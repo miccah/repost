@@ -6,8 +6,8 @@ pub use config::ReplConfig;
 
 use crate::cmd::Cmd;
 use crate::db::models::Environment;
-use crate::db::{self, Db, DisplayTable};
-use crate::error::{Error, Result};
+use crate::db::{Db, DisplayTable};
+use crate::error::Result;
 use colored::Colorize;
 use line_reader::LineReader;
 use parser::Command;

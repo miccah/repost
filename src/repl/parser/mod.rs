@@ -161,7 +161,7 @@ macro_rules! command_keys {
                     $($( CommandKey::$key => &$lits, )*)*
                 }
             }
-            fn parse<'a>(&'a self, input: &'a str) -> IResult<Self> {
+            fn parse<'a>(&'a self, input: &'a str) -> IResult<'a, Self> {
                 map(
                     |i| parse_literal(i, self.completions()),
                     |_| self.to_owned(),
@@ -186,7 +186,7 @@ macro_rules! opt_keys {
                     $($( OptKey::$key => &$lits, )*)*
                 }
             }
-            fn parse<'a>(&'a self, input: &'a str) -> IResult<&str> {
+            fn parse<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
                 if *self == OptKey::Unknown {
                     // TODO: Parse value too.
                     return cut(recognize(delimited(
@@ -206,7 +206,7 @@ macro_rules! opt_keys {
                 }
                 Err(nom::Err::Error(ParseError::default()))
             }
-            fn parse_flag<'a>(&'a self, input: &'a str) -> IResult<&str> {
+            fn parse_flag<'a>(&'a self, input: &'a str) -> IResult<'a, &'a str> {
                 if *self == OptKey::Unknown {
                     return cut(recognize(delimited(
                         alt((tag("--"), tag("-"))),
@@ -343,7 +343,7 @@ trait CmdLineBuilder: Default {
             word: arg,
         })
     }
-    fn add_flag<S: Into<String>>(&mut self, key: OptKey) -> Result<(), ParseError<S>> {
+    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), ParseError<S>> {
         Ok(())
     }
     fn get_completion(&self, kind: Completion) -> Option<Completion> {
@@ -362,7 +362,7 @@ pub enum Completion {
     Command(&'static [CommandKey]),
 }
 
-fn word(input: &str) -> IResult<&str> {
+fn word(input: &str) -> IResult<'_, &str> {
     // return an error if the input is empty
     take(1_usize)(input)?;
 
@@ -382,15 +382,15 @@ fn word(input: &str) -> IResult<&str> {
     ))(input)
 }
 
-fn eol(input: &str) -> IResult<&str> {
+fn eol(input: &str) -> IResult<'_, &str> {
     alt((terminated(tag("--"), eow), eof))(input)
 }
 
-fn eow(input: &str) -> IResult<&str> {
+fn eow(input: &str) -> IResult<'_, &str> {
     peek(alt((space1, eof)))(input)
 }
 
-fn eoo(input: &str) -> IResult<&str> {
+fn eoo(input: &str) -> IResult<'_, &str> {
     peek(alt((space1, tag("="), eof)))(input)
 }
 
@@ -419,7 +419,7 @@ where
     Ok((builder, help))
 }
 
-fn parse_subcommand_completion<B>(input: &str) -> IResult<(B, Option<Completion>)>
+fn parse_subcommand_completion<B>(input: &str) -> IResult<'_, (B, Option<Completion>)>
 where
     B: CmdLineBuilder,
 {
@@ -429,7 +429,7 @@ where
 fn _parse_subcommand<B>(
     mut input: &str,
     completion: bool,
-) -> IResult<((B, bool), Option<Completion>)>
+) -> IResult<'_, ((B, bool), Option<Completion>)>
 where
     B: CmdLineBuilder,
 {
@@ -544,9 +544,7 @@ where
 mod test {
     use super::create_request::*;
     use super::*;
-    use super::{ParseError, ParseErrorKind};
-    use maplit::hashmap;
-    use nom::Err::{Error, Failure};
+    use super::ParseError;
 
     #[test]
     fn test_print() {
@@ -560,10 +558,6 @@ mod test {
 
     #[test]
     fn test_header() {
-        struct test {
-            input: &'static str,
-            expected: &'static str,
-        }
         let tests = &[
             ("-H foo", "foo"),
             ("-H foo", "foo"),
