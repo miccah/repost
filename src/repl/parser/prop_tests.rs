@@ -52,3 +52,25 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn lex_spans_match_input(input in r#"[a-z '"\\ \t]{0,30}"#) {
+        let tokens = super::lex::lex(&input);
+        let mut prev_end = 0;
+        for (i, t) in tokens.iter().enumerate() {
+            prop_assert_eq!(t.raw, &input[t.span.clone()]);
+            prop_assert!(t.span.start >= prev_end, "spans overlap: {:?}", tokens);
+            prop_assert!(!t.raw.is_empty());
+            prop_assert!(t.closed || i == tokens.len() - 1, "only the last word can be open");
+            prev_end = t.span.end;
+        }
+    }
+
+    #[test]
+    fn lex_plain_words_are_unchanged(words in prop::collection::vec("[a-z0-9-]{1,8}", 0..6)) {
+        let line = words.join(" ");
+        let values: Vec<_> = super::lex::lex(&line).into_iter().map(|t| t.value).collect();
+        prop_assert_eq!(values, words);
+    }
+}

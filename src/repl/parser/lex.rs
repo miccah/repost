@@ -117,6 +117,12 @@ mod test {
     }
 
     #[test]
+    fn empty_and_blank() {
+        assert!(lex("").is_empty());
+        assert!(lex(" \t ").is_empty());
+    }
+
+    #[test]
     fn closed() {
         let closed = |input| lex(input).iter().map(|t| t.closed).collect::<Vec<_>>();
         assert_eq!(closed("a b"), [true, false]);
