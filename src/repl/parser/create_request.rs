@@ -1,6 +1,5 @@
-use super::error::{NomError, NomErrorKind};
 use super::walk::Matches;
-use super::{invalid, missing, ArgKey, CmdLineBuilder, Completion, OptKey};
+use super::{invalid, missing, ArgKey, OptKey};
 use crate::cmd;
 use crate::error::Error;
 use reqwest::Method;
@@ -13,73 +12,6 @@ pub(crate) struct CreateRequest {
     pub headers: Vec<String>,
     // TODO: blob body
     pub body: Option<String>,
-}
-
-#[derive(Debug, Default, PartialEq, Clone)]
-pub(crate) struct CreateRequestBuilder {
-    pub name: Option<String>,
-    pub url: Option<String>,
-    pub method: Option<String>,
-    pub headers: Vec<String>,
-    // TODO: blob body
-    pub body: Option<String>,
-}
-
-impl CmdLineBuilder for CreateRequestBuilder {
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
-        match key {
-            ArgKey::Name => {
-                self.name = Some(arg.into());
-                Ok(())
-            }
-            ArgKey::Url => {
-                self.url = Some(arg.into());
-                Ok(())
-            }
-            _ => Err(NomError {
-                kind: NomErrorKind::InvalidArg,
-                word: arg,
-            }),
-        }
-    }
-    fn add_opt<S: Into<String>>(&mut self, key: OptKey, arg: S) -> Result<(), NomError<S>> {
-        match key {
-            OptKey::Header => self.headers.push(arg.into()),
-            OptKey::Method => self.method = Some(arg.into()),
-            _ => {
-                return Err(NomError {
-                    kind: NomErrorKind::InvalidOpt,
-                    word: arg,
-                })
-            }
-        }
-        Ok(())
-    }
-    fn get_completion(&self, kind: Completion) -> Option<Completion> {
-        match kind {
-            Completion::Arg(ArgKey::Unknown) => None,
-            _ => Some(kind),
-        }
-    }
-}
-
-impl TryFrom<CreateRequestBuilder> for CreateRequest {
-    type Error = Error;
-    fn try_from(builder: CreateRequestBuilder) -> Result<Self, Self::Error> {
-        let Some(name) = builder.name else {
-            return Err(missing(ArgKey::Name));
-        };
-        let Some(url) = builder.url else {
-            return Err(missing(ArgKey::Url));
-        };
-        Ok(CreateRequest {
-            name,
-            url,
-            headers: builder.headers,
-            method: builder.method,
-            body: builder.body,
-        })
-    }
 }
 
 impl TryFrom<Matches> for CreateRequest {

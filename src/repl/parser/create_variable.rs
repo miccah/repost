@@ -1,6 +1,5 @@
-use super::error::{NomError, NomErrorKind};
 use super::walk::Matches;
-use super::{invalid, missing, ArgKey, CmdLineBuilder, OptKey};
+use super::{invalid, missing, ArgKey, OptKey};
 use crate::cmd;
 use crate::error::Error;
 
@@ -9,53 +8,6 @@ pub(crate) struct CreateVariable {
     pub name: String,
     pub env_vals: Vec<String>,
     pub is_secret: bool,
-}
-
-#[derive(Debug, Default, PartialEq, Clone)]
-pub(crate) struct CreateVariableBuilder {
-    pub name: Option<String>,
-    pub env_vals: Vec<String>,
-    pub is_secret: Option<bool>,
-}
-
-impl CmdLineBuilder for CreateVariableBuilder {
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
-        match key {
-            ArgKey::Name => {
-                self.name = Some(arg.into());
-                Ok(())
-            }
-            ArgKey::EnvVal => {
-                self.env_vals.push(arg.into());
-                Ok(())
-            }
-            _ => Err(NomError {
-                kind: NomErrorKind::InvalidArg,
-                word: arg,
-            }),
-        }
-    }
-    fn add_flag<S: Into<String>>(&mut self, _key: OptKey) -> Result<(), NomError<S>> {
-        self.is_secret = Some(true);
-        Ok(())
-    }
-}
-
-impl TryFrom<CreateVariableBuilder> for CreateVariable {
-    type Error = Error;
-    fn try_from(builder: CreateVariableBuilder) -> Result<Self, Self::Error> {
-        let Some(name) = builder.name else {
-            return Err(missing(ArgKey::Name));
-        };
-        if builder.env_vals.is_empty() {
-            return Err(missing(ArgKey::EnvVal));
-        }
-        Ok(CreateVariable {
-            name,
-            env_vals: builder.env_vals,
-            is_secret: builder.is_secret.unwrap_or(false),
-        })
-    }
 }
 
 impl TryFrom<Matches> for CreateVariable {

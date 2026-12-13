@@ -1,39 +1,10 @@
-use super::error::{NomError, NomErrorKind};
 use super::walk::Matches;
-use super::{ArgKey, CmdLineBuilder};
+use super::ArgKey;
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct DeleteRequests {
     pub names: Vec<String>,
-}
-
-#[derive(Debug, Default, PartialEq, Clone)]
-pub(crate) struct DeleteRequestsBuilder {
-    pub names: Vec<String>,
-}
-
-impl CmdLineBuilder for DeleteRequestsBuilder {
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
-        match key {
-            ArgKey::Name => {
-                self.names.push(arg.into());
-                Ok(())
-            }
-            _ => Err(NomError {
-                kind: NomErrorKind::InvalidArg,
-                word: arg,
-            }),
-        }
-    }
-}
-
-impl From<DeleteRequestsBuilder> for DeleteRequests {
-    fn from(builder: DeleteRequestsBuilder) -> Self {
-        DeleteRequests {
-            names: builder.names,
-        }
-    }
 }
 
 impl From<DeleteRequests> for cmd::DeleteRequestsArgs {

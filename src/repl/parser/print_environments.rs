@@ -1,39 +1,10 @@
-use super::error::{NomError, NomErrorKind};
 use super::walk::Matches;
-use super::{ArgKey, CmdLineBuilder};
+use super::ArgKey;
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct PrintEnvironments {
     pub filters: Vec<String>,
-}
-
-#[derive(Debug, Default, PartialEq, Clone)]
-pub(crate) struct PrintEnvironmentsBuilder {
-    pub filters: Vec<String>,
-}
-
-impl CmdLineBuilder for PrintEnvironmentsBuilder {
-    fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
-        match key {
-            ArgKey::Filter => {
-                self.filters.push(arg.into());
-                Ok(())
-            }
-            _ => Err(NomError {
-                kind: NomErrorKind::InvalidArg,
-                word: arg,
-            }),
-        }
-    }
-}
-
-impl From<PrintEnvironmentsBuilder> for PrintEnvironments {
-    fn from(builder: PrintEnvironmentsBuilder) -> Self {
-        PrintEnvironments {
-            filters: builder.filters,
-        }
-    }
 }
 
 impl From<PrintEnvironments> for cmd::GetEnvironmentsArgs {
