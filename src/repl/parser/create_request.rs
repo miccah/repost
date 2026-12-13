@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, Completion, OptKey};
+use super::{invalid, missing, ArgKey, CmdLineBuilder, Completion, OptKey};
 use crate::cmd;
 use crate::error::Error;
 use reqwest::Method;
@@ -85,10 +85,10 @@ impl TryFrom<CreateRequestBuilder> for CreateRequest {
     type Error = Error;
     fn try_from(builder: CreateRequestBuilder) -> Result<Self, Self::Error> {
         let Some(name) = builder.name else {
-            return Err(Error::Parse("Missing required argument: NAME"));
+            return Err(missing(ArgKey::Name));
         };
         let Some(url) = builder.url else {
-            return Err(Error::Parse("Missing required argument: URL"));
+            return Err(missing(ArgKey::Url));
         };
         Ok(CreateRequest {
             name,
@@ -106,7 +106,7 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
         let header = |h: String| {
             h.split_once(':')
                 .map(|(k, v)| (k.to_string(), v.trim_start().to_string()))
-                .ok_or(Error::Parse("Invalid header"))
+                .ok_or_else(|| invalid("KEY: VALUE", h.clone()))
         };
         let method_from_name = args
             .name

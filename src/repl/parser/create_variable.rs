@@ -1,7 +1,7 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{invalid, missing, ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
-use crate::error::Error;
+use crate::error::{Error, ParseError, ParseErrorKind};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct CreateVariable {
@@ -62,10 +62,10 @@ impl TryFrom<CreateVariableBuilder> for CreateVariable {
     type Error = Error;
     fn try_from(builder: CreateVariableBuilder) -> Result<Self, Self::Error> {
         let Some(name) = builder.name else {
-            return Err(Error::Parse("Missing required argument: NAME"));
+            return Err(missing(ArgKey::Name));
         };
         if builder.env_vals.is_empty() {
-            return Err(Error::Parse("Expected at least one ENV=VAL argument"));
+            return Err(ParseError::new(ParseErrorKind::MissingArg("<env>=<value>"), "").into());
         }
         Ok(CreateVariable {
             name,
@@ -81,7 +81,7 @@ impl TryFrom<CreateVariable> for cmd::CreateVariableArgs {
         let env_val = |h: String| {
             h.split_once('=')
                 .map(|(k, v)| (k.to_string(), v.to_string()))
-                .ok_or(Error::Parse("Invalid environment value pair"))
+                .ok_or_else(|| invalid("ENV=VALUE", h.clone()))
         };
         Ok(Self {
             name: args.name,

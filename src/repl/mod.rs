@@ -76,7 +76,8 @@ impl Repl {
                     .await?
             }
             Command::SetWorkspace(args) => self.state.set_workspace(args.workspace).await?,
-            Command::Help(builder) => {
+            Command::Help(None) => parser::usage(),
+            Command::Help(Some(builder)) => {
                 builder.usage();
                 self.editor.set_line(String::from(
                     input.trim_end_matches("--help").trim_end_matches("-h"),

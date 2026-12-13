@@ -54,7 +54,7 @@ source: src/repl/parser/snapshot_tests.rs
      Some(CreateRequestBuilder(CreateRequestBuilder { name: Some("foo"), url: Some("bar"), method: None, headers: [], body: None }))
 
 "create request foo bar baz "
-  => Err(ParseError: invalid argument)
+  => Err(unexpected argument 'baz')
 
 "create variable foo "
   => Some(("", Arg(Unknown)))
@@ -73,4 +73,5 @@ source: src/repl/parser/snapshot_tests.rs
      Some(SetEnvironmentBuilder(SetEnvironmentBuilder { environment: None }))
 
 "help "
-  => Err(ParseError: help)
+  => None
+     None

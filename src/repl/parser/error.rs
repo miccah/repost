@@ -1,94 +1,28 @@
-use super::{ArgKey, CommandKey, OptKey};
-use crate::error::Error;
-use std::fmt;
+use super::CommandKey;
+use crate::error::{ParseError, ParseErrorKind};
 use std::ops::Range;
 
-/// A problem with a command line, pointing at the word that caused it.
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) struct ParseError {
-    pub(crate) kind: ParseErrorKind,
-    /// The offending word as typed, or empty when something is missing.
-    pub(crate) word: String,
-    /// Byte range of `word` in the input line. `None` for checks that run
-    /// after parsing and no longer have the line.
-    pub(crate) span: Option<Range<usize>>,
+/// Names to show for a set of command keys: the first alias of each.
+pub(super) fn names(keys: &[CommandKey]) -> Vec<&'static str> {
+    keys.iter().map(|k| k.completions()[0]).collect()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired into Error::Parse in a later commit")
-)]
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) enum ParseErrorKind {
-    /// The word isn't a command here. Holds what would have been valid.
-    UnknownCommand(&'static [CommandKey]),
-    UnknownOpt,
-    MissingValue(OptKey),
-    ExtraArg,
-    MissingArg(ArgKey),
-    UnterminatedQuote,
-    /// The value parsed but isn't valid. Holds what was expected.
-    InvalidValue(&'static str),
-    /// Something the old nom parser can't explain any better.
-    Unexpected,
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired into Error::Parse in a later commit")
-)]
-impl ParseError {
-    pub(crate) fn new(kind: ParseErrorKind, word: impl Into<String>) -> Self {
-        Self {
-            kind,
-            word: word.into(),
-            span: None,
-        }
-    }
-}
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let word = &self.word;
-        match &self.kind {
-            ParseErrorKind::UnknownCommand(cands) => {
-                let cands = cands
-                    .iter()
-                    .map(|c| c.completions()[0])
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if word.is_empty() {
-                    write!(f, "missing command, expected one of: {cands}")
-                } else {
-                    write!(f, "unknown command '{word}', expected one of: {cands}")
-                }
-            }
-            ParseErrorKind::UnknownOpt => write!(f, "unknown option '{word}'"),
-            ParseErrorKind::MissingValue(opt) => {
-                write!(f, "missing value for '{}'", opt.completions()[0])
-            }
-            ParseErrorKind::ExtraArg => write!(f, "unexpected argument '{word}'"),
-            ParseErrorKind::MissingArg(arg) => write!(f, "missing argument {}", arg.label()),
-            ParseErrorKind::UnterminatedQuote => write!(f, "unterminated quote: {word}"),
-            ParseErrorKind::InvalidValue(expected) => {
-                write!(f, "invalid value '{word}', expected {expected}")
-            }
-            ParseErrorKind::Unexpected if word.is_empty() => write!(f, "unexpected end of line"),
-            ParseErrorKind::Unexpected => write!(f, "can't parse '{word}'"),
-        }
-    }
+/// Byte range of `word` within `line`, when `word` is a slice of `line`.
+pub(super) fn span_in(line: &str, word: &str) -> Option<Range<usize>> {
+    let start = (word.as_ptr() as usize).checked_sub(line.as_ptr() as usize)?;
+    (start + word.len() <= line.len()).then(|| start..start + word.len())
 }
 
 pub(super) type IResult<'a, O> = nom::IResult<&'a str, O, NomError<&'a str>>;
 
 #[derive(Debug, PartialEq, Default)]
-pub struct NomError<I> {
-    pub kind: NomErrorKind,
-    pub word: I,
+pub(super) struct NomError<I> {
+    pub(super) kind: NomErrorKind,
+    pub(super) word: I,
 }
 
 #[derive(Debug, PartialEq, Clone, Default)]
-pub enum NomErrorKind {
+pub(super) enum NomErrorKind {
     #[default]
     Unknown,
     InvalidArg,
@@ -108,12 +42,29 @@ impl<I> nom::error::ParseError<I> for NomError<I> {
     }
 }
 
-impl<I> From<NomError<I>> for Error {
-    fn from(err: NomError<I>) -> Self {
-        match err.kind {
-            NomErrorKind::Unknown => Error::Parse("unknown"),
-            NomErrorKind::InvalidArg => Error::Parse("invalid argument"),
-            NomErrorKind::InvalidOpt => Error::Parse("invalid option"),
+impl NomError<&str> {
+    /// Best-effort translation into a [`ParseError`] for `line`, which the
+    /// error's word is a slice of. The walker will replace this.
+    pub(super) fn into_parse_error(self, line: &str) -> ParseError {
+        // nom errors hold the rest of the input, so keep the first word.
+        let word = self.word.split_whitespace().next().unwrap_or("");
+        let word = match self.word.find(word) {
+            Some(i) => &self.word[i..i + word.len()],
+            None => &self.word[self.word.len()..],
+        };
+        let kind = match self.kind {
+            NomErrorKind::InvalidOpt => ParseErrorKind::UnknownOpt,
+            NomErrorKind::InvalidArg if word.starts_with('-') => ParseErrorKind::UnknownOpt,
+            NomErrorKind::InvalidArg => ParseErrorKind::ExtraArg,
+            NomErrorKind::Unknown if word.starts_with(['\'', '"']) => {
+                ParseErrorKind::UnterminatedQuote
+            }
+            NomErrorKind::Unknown => ParseErrorKind::Unexpected,
+        };
+        let err = ParseError::new(kind, word);
+        match span_in(line, word) {
+            Some(span) => err.at(span),
+            None => err,
         }
     }
 }
@@ -125,49 +76,5 @@ impl<I: Default> From<nom::Err<NomError<I>>> for NomError<I> {
             nom::Err::Failure(err) => err,
             nom::Err::Incomplete(_) => NomError::default(),
         }
-    }
-}
-
-impl<I: Default> From<nom::Err<NomError<I>>> for Error {
-    fn from(err: nom::Err<NomError<I>>) -> Self {
-        let parse_error: NomError<I> = err.into();
-        parse_error.into()
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    fn msg(kind: ParseErrorKind, word: &str) -> String {
-        ParseError::new(kind, word).to_string()
-    }
-
-    #[test]
-    fn display() {
-        use ParseErrorKind::*;
-        let subs = &[CommandKey::Request, CommandKey::Variable];
-        assert_eq!(
-            msg(UnknownCommand(subs), "foo"),
-            "unknown command 'foo', expected one of: request, variable"
-        );
-        assert_eq!(
-            msg(UnknownCommand(subs), ""),
-            "missing command, expected one of: request, variable"
-        );
-        assert_eq!(msg(UnknownOpt, "--bogus"), "unknown option '--bogus'");
-        assert_eq!(
-            msg(MissingValue(OptKey::Header), ""),
-            "missing value for '--header'"
-        );
-        assert_eq!(msg(ExtraArg, "baz"), "unexpected argument 'baz'");
-        assert_eq!(msg(MissingArg(ArgKey::Url), ""), "missing argument <url>");
-        assert_eq!(msg(UnterminatedQuote, "'bar"), "unterminated quote: 'bar");
-        assert_eq!(
-            msg(InvalidValue("KEY: VALUE"), "foo"),
-            "invalid value 'foo', expected KEY: VALUE"
-        );
-        assert_eq!(msg(Unexpected, "-H"), "can't parse '-H'");
-        assert_eq!(msg(Unexpected, ""), "unexpected end of line");
     }
 }

@@ -8,7 +8,7 @@ use rustyline_derive::{Helper, Highlighter, Hinter, Validator};
 
 use super::state::ReplState;
 use crate::db;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::repl::parser::{self, ArgKey, Builder, Completion, OptKey};
 use std::collections::HashSet;
 use std::iter;
@@ -168,7 +168,7 @@ impl CommandCompleter {
             Builder::CreateVariableBuilder(b) => self.create_variable(prefix, b, completion).await,
             Builder::DeleteRequestsBuilder(b) => self.delete_requests(b).await,
             Builder::DeleteVariablesBuilder(b) => self.delete_variables(b).await,
-            _ => return Err(Error::Parse("Unsupported completion")),
+            _ => return Ok((line.len(), vec![])),
         }?
         .into_iter()
         .filter(|cand| cand.starts_with(prefix))
@@ -218,9 +218,9 @@ impl CommandCompleter {
             }
             Completion::Arg(ArgKey::Url) => {
                 // TODO
-                Err(Error::Parse("not implemented"))
+                Ok(vec![])
             }
-            Completion::Arg(_) => Err(Error::Parse("no completions")),
+            Completion::Arg(_) => Ok(vec![]),
             Completion::OptValue(OptKey::Header) => Ok(Self::COMMON_HEADERS
                 .iter()
                 .map(SmartCompletion::header_key)
@@ -229,7 +229,7 @@ impl CommandCompleter {
                 .iter()
                 .map(SmartCompletion::method)
                 .collect()),
-            _ => Err(Error::Parse("no completions")),
+            _ => Ok(vec![]),
         }
     }
 
@@ -335,7 +335,7 @@ impl CommandCompleter {
     async fn set_workspace(&self, completion: Completion) -> Result<Vec<SmartCompletion>> {
         let candidates = match completion {
             Completion::Arg(ArgKey::Name) => self.state.workspaces()?,
-            _ => return Err(Error::Parse("Invalid completion")),
+            _ => return Ok(vec![]),
         };
         Ok(candidates
             .into_iter()
@@ -352,7 +352,7 @@ impl CommandCompleter {
                     .fetch_all(self.state.db.pool())
                     .await?
             }
-            _ => return Err(Error::Parse("Invalid completion")),
+            _ => return Ok(vec![]),
         }
         .into_iter()
         .filter(|e| {

@@ -14,7 +14,7 @@ mod set_workspace;
 #[cfg(test)]
 mod snapshot_tests;
 
-use crate::error::Error;
+use crate::error::{Error, ParseError, ParseErrorKind};
 use error::{IResult, NomError, NomErrorKind};
 use nom::{
     branch::alt,
@@ -41,7 +41,8 @@ macro_rules! commands {
         #[derive(Debug, PartialEq, Clone)]
         pub(crate) enum Command {
             $($( $kind($kind), )*)*
-            Help(Builder),
+            /// Help for one command, or the command list when `None`.
+            Help(Option<Builder>),
         }
 
         #[derive(Debug, PartialEq, Clone)]
@@ -107,31 +108,32 @@ macro_rules! commands {
             }
         }
         pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
-            let (rest, kind) = parse_command_kind(input, false).map_err(|_| Error::Parse("parse_command error"))?;
+            let (rest, kind) = parse_command_kind(input, false).map_err(|_| unknown_command(input))?;
             Ok(match kind {
                 $($(
                     CommandKind::$kind => {
-                        let (builder, help) = parse_subcommand::<$builder>(rest)?;
+                        let (builder, help) = parse_subcommand::<$builder>(rest)
+                            .map_err(|e| e.into_parse_error(input))?;
                         if help {
-                            Command::Help(Builder::$builder(builder))
+                            Command::Help(Some(Builder::$builder(builder)))
                         } else {
-                            Command::$kind(builder.try_into()?)
+                            Command::$kind($kind::try_from(builder).map_err(|e| locate(e.into(), input))?)
                         }
                     }
                 )*)*
-                CommandKind::Help => {
-                    // TODO: better help message
-                    println!("\nUSAGE:\n    [COMMAND]\n\nCOMMANDS:");
-                    for kind in CommandKind::KINDS {
-                        let cmd = kind.keys().iter().map(|key| key.completions()[0]).collect::<Vec<_>>().join(" ");
-                        print!("    {cmd:<22}");
-                        println!("{}", kind.help());
-                    }
-                    println!();
-                    // TODO: indicate help message was printed
-                    return Err(Error::Parse("help"));
-                }
+                CommandKind::Help => Command::Help(None),
             })
+        }
+        /// Print the top-level list of commands.
+        pub(crate) fn usage() {
+            // TODO: better help message
+            println!("\nUSAGE:\n    [COMMAND]\n\nCOMMANDS:");
+            for kind in CommandKind::KINDS {
+                let cmd = kind.keys().iter().map(|key| key.completions()[0]).collect::<Vec<_>>().join(" ");
+                print!("    {cmd:<22}");
+                println!("{}", kind.help());
+            }
+            println!();
         }
         pub(crate) fn parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
             let (rest, kind) = match parse_command_kind(input, true) {
@@ -141,14 +143,15 @@ macro_rules! commands {
             Ok(match kind {
                 $($(
                     CommandKind::$kind => {
-                        let (s, (builder, completion)) = parse_subcommand_completion(rest)?;
+                        let (s, (builder, completion)) = parse_subcommand_completion(rest)
+                            .map_err(|e| NomError::from(e).into_parse_error(input))?;
                         (
                             Some(Builder::$builder(builder)),
                             completion.map(|c| (s, c)),
                         )
                     }
                 )*)*
-                CommandKind::Help => return Err(Error::Parse("help")),
+                CommandKind::Help => (None, None),
             })
         }
     }
@@ -236,6 +239,14 @@ macro_rules! command_parsing {
         // TODO: HashMap of CommandKey => &[CommandKey]
         const CMDS: &'static [CommandKey] = &[ $($( CommandKey::$key, )*)* ];
 
+        /// Commands that can follow `key`.
+        fn sub_commands(key: &CommandKey) -> &'static [CommandKey] {
+            match key {
+                $($( CommandKey::$key => &[ $($( CommandKey::$subkey, )*)* ], )*)*
+                _ => &[],
+            }
+        }
+
         fn parse_command_kind(
             input: &str,
             completion: bool,
@@ -266,10 +277,7 @@ macro_rules! command_parsing {
             let (rest, _) =
                 space1(rest).map_err(|_: nom::Err<NomError<_>>| (input, Completion::Command(CMDS)))?;
 
-            let sub_cmds: &'static [CommandKey] = match cmd {
-                $($( CommandKey::$key => &[ $($( CommandKey::$subkey, )*)* ], )*)*
-                _ => unreachable!(),
-            };
+            let sub_cmds = sub_commands(&cmd);
 
             Err(match terminated(word, space1)(rest) {
                 Ok(_) => None,
@@ -414,6 +422,52 @@ fn strip_leading_space(s: &str) -> &str {
     space0::<_, NomError<&str>>(s)
         .expect("stripping leading whitespace")
         .0
+}
+
+/// Error for a line whose command words don't match: walk the words that
+/// do, then point at the first one that doesn't.
+fn unknown_command(input: &str) -> ParseError {
+    let mut cands = CMDS;
+    let mut rest = strip_leading_space(input);
+    loop {
+        let len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(len);
+        match cands.iter().find(|key| key.parse(word).is_ok()) {
+            Some(key) if !word.is_empty() => {
+                cands = sub_commands(key);
+                rest = strip_leading_space(after);
+            }
+            _ => {
+                let start = input.len() - rest.len();
+                return ParseError::new(ParseErrorKind::UnknownCommand(error::names(cands)), word)
+                    .at(start..start + len);
+            }
+        }
+    }
+}
+
+/// A required argument wasn't given.
+fn missing(arg: ArgKey) -> Error {
+    ParseError::new(ParseErrorKind::MissingArg(arg.label()), "").into()
+}
+
+/// A value parsed but doesn't have the `expected` shape.
+fn invalid(expected: &'static str, word: String) -> Error {
+    ParseError::new(ParseErrorKind::InvalidValue(expected), word).into()
+}
+
+/// Fill in a span for an error from a check that ran after parsing.
+fn locate(err: Error, input: &str) -> Error {
+    match err {
+        Error::Parse(err) if err.span.is_none() => {
+            let span = match err.word.as_str() {
+                "" => Some(input.len()..input.len()),
+                word => input.find(word).map(|i| i..i + word.len()),
+            };
+            Error::Parse(ParseError { span, ..err })
+        }
+        err => err,
+    }
 }
 
 fn parse_literal<'a>(input: &'a str, aliases: &'static [&'static str]) -> IResult<'a, &'a str> {
