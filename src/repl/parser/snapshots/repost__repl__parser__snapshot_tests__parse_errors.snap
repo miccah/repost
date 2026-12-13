@@ -26,13 +26,13 @@ source: src/repl/parser/snapshot_tests.rs
   => Err(unknown option '--bogus')
 
 "create request foo bar --foo-bar"
-  => Err(can't parse '-bar')
+  => Err(unknown option '--foo-bar')
 
 "create request foo bar -H"
-  => Err(unexpected end of line)
+  => Err(missing value for '--header')
 
 "create request foo bar -H --x"
-  => Err(can't parse '--x')
+  => Err(missing value for '--header')
 
 "create request foo 'bar"
   => Err(unterminated quote: 'bar)

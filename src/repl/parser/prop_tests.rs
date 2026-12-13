@@ -10,9 +10,11 @@ fn create_request_line() -> impl Strategy<Value = String> {
         "[a-z][a-z0-9-]{0,8}",
         "[a-z ]{1,8}".prop_map(|s| format!("'{s}'")),
     ];
+    // Headers have to look like KEY: VALUE.
+    let header = ("[A-Za-z-]{1,8}", "[a-z0-9 ]{0,8}").prop_map(|(k, v)| format!("'{k}: {v}'"));
     let opt = prop_oneof![
-        word.clone().prop_map(|v| format!("-H {v}")),
-        word.clone().prop_map(|v| format!("--header={v}")),
+        header.clone().prop_map(|v| format!("-H {v}")),
+        header.prop_map(|v| format!("--header={v}")),
         Just("--method POST".to_string()),
     ];
     (

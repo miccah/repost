@@ -134,18 +134,24 @@ macro_rules! commands {
             }
         }
         pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
-            let (rest, kind) = parse_command_kind(input, false).map_err(|_| unknown_command(input))?;
+            let parsed = walk::parse(input);
+            let help = parsed.matches.flag(OptKey::Help);
+            let mut errors = parsed.errors.into_iter();
+            let kind = match (parsed.kind, errors.next()) {
+                // Asking for help wins over mistakes in the rest of the line.
+                (Some(kind), _) if help => return Ok(Command::Help(Some(kind))),
+                (_, Some(err)) => return Err(err.into()),
+                (Some(kind), None) => kind,
+                (None, None) => {
+                    let names = spec::next_words(&[]).iter().map(|w| w[0]).collect();
+                    return Err(ParseError::new(ParseErrorKind::UnknownCommand(names), "").into());
+                }
+            };
             Ok(match kind {
                 $(
-                    CommandKind::$kind => {
-                        let (builder, help) = parse_subcommand::<$builder>(kind.spec(), rest)
-                            .map_err(|e| e.into_parse_error(input))?;
-                        if help {
-                            Command::Help(Some(kind))
-                        } else {
-                            Command::$kind($kind::try_from(builder).map_err(|e| locate(e.into(), input))?)
-                        }
-                    }
+                    CommandKind::$kind => Command::$kind(
+                        $kind::try_from(parsed.matches).map_err(|e| locate(e.into(), input))?,
+                    ),
                 )+
                 CommandKind::Help => Command::Help(None),
             })
@@ -539,16 +545,6 @@ fn strip_leading_space(s: &str) -> &str {
         .0
 }
 
-/// Error for a line whose command words don't match: walk the words that
-/// do, then point at the first one that doesn't.
-fn unknown_command(input: &str) -> ParseError {
-    let m = match_command(input);
-    let len = m.rest.find(char::is_whitespace).unwrap_or(m.rest.len());
-    let start = input.len() - m.rest.len();
-    let names = spec::next_words(&m.typed).iter().map(|w| w[0]).collect();
-    ParseError::new(ParseErrorKind::UnknownCommand(names), &m.rest[..len]).at(start..start + len)
-}
-
 /// A required argument wasn't given.
 fn missing(arg: ArgKey) -> Error {
     ParseError::new(ParseErrorKind::MissingArg(arg.label()), "").into()
@@ -571,18 +567,6 @@ fn locate(err: Error, input: &str) -> Error {
         }
         err => err,
     }
-}
-
-fn parse_subcommand<'a, B>(
-    spec: &CommandSpec,
-    input: &'a str,
-) -> Result<(B, bool), NomError<&'a str>>
-where
-    B: CmdLineBuilder,
-{
-    let parser = |i| _parse_subcommand(spec, i, false);
-    let (_, (builder, help)): (_, (B, bool)) = map(parser, |(r, _)| r)(input)?;
-    Ok((builder, help))
 }
 
 fn parse_subcommand_completion<'a, B>(
@@ -713,7 +697,6 @@ where
 #[cfg(test)]
 mod test {
     use super::create_request::*;
-    use super::NomError;
     use super::*;
 
     #[test]
@@ -738,59 +721,6 @@ mod test {
         assert!(opt_header("--header -H").is_err());
         assert!(opt_header("--header --foo").is_err());
         assert!(opt_header("--oops").is_err());
-    }
-
-    #[test]
-    fn test_create_request() {
-        let create_request = |input| {
-            parse_subcommand::<CreateRequestBuilder>(CommandKind::CreateRequest.spec(), input)
-                .and_then(|(b, _)| b.try_into().map_err(|_| NomError::default()))
-        };
-        assert_eq!(
-            create_request("foo bar"),
-            Ok(CreateRequest {
-                name: "foo".to_string(),
-                url: "bar".to_string(),
-                method: None,
-                headers: vec![],
-                body: None,
-            })
-        );
-        assert_eq!(
-            create_request("foo -H yay bar"),
-            Ok(CreateRequest {
-                name: "foo".to_string(),
-                url: "bar".to_string(),
-                method: None,
-                headers: vec!["yay".to_string()],
-                body: None,
-            })
-        );
-        assert_eq!(
-            create_request("--method baz -- foo bar"),
-            Ok(CreateRequest {
-                name: "foo".to_string(),
-                url: "bar".to_string(),
-                method: Some("baz".to_string()),
-                headers: vec![],
-                body: None,
-            })
-        );
-        assert_eq!(
-            create_request("-- --foo --bar"),
-            Ok(CreateRequest {
-                name: "--foo".to_string(),
-                url: "--bar".to_string(),
-                method: None,
-                headers: vec![],
-                body: None,
-            })
-        );
-        assert!(create_request("foo bar baz").is_err());
-        assert!(create_request("--foo --bar").is_err());
-        assert!(create_request("--foo").is_err());
-        assert!(create_request("foo bar -X").is_err());
-        assert!(create_request("foo").is_err());
     }
 
     #[test]
