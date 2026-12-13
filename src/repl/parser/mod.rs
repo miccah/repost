@@ -699,6 +699,45 @@ mod test {
     use super::create_request::*;
     use super::*;
 
+    /// Every error `parse_command` can give, with the text it points at.
+    #[test]
+    fn error_messages() {
+        let cases = [
+            (
+                "crate",
+                "unknown command 'crate', expected one of: create, print, set, delete, help",
+                "crate",
+            ),
+            (
+                "c req foo bar --bogus",
+                "unknown option '--bogus'",
+                "--bogus",
+            ),
+            ("c req foo bar -H", "missing value for '--header'", "-H"),
+            ("c req foo bar baz", "unexpected argument 'baz'", "baz"),
+            ("c req foo", "missing argument <url>", ""),
+            ("c req foo 'bar", "unterminated quote: 'bar", "'bar"),
+            (
+                "c req -H nope foo bar",
+                "invalid value 'nope', expected KEY: VALUE",
+                "nope",
+            ),
+            (
+                "c var foo dev",
+                "invalid value 'dev', expected ENV=VALUE",
+                "dev",
+            ),
+        ];
+        for (input, message, pointed) in cases {
+            let Err(Error::Parse(err)) = parse_command(input) else {
+                panic!("{input:?} should fail to parse");
+            };
+            assert_eq!(err.to_string(), message, "{input:?}");
+            let span = err.span.unwrap_or_else(|| panic!("{input:?} has no span"));
+            assert_eq!(&input[span], pointed, "{input:?}");
+        }
+    }
+
     #[test]
     fn test_header() {
         let tests = &[
