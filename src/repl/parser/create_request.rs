@@ -25,10 +25,6 @@ pub(crate) struct CreateRequestBuilder {
 }
 
 impl CmdLineBuilder for CreateRequestBuilder {
-    const ARGS: &'static [ArgKey] = &[ArgKey::Name, ArgKey::Url];
-    const OPTS: &'static [OptKey] = &[OptKey::Header, OptKey::Method];
-    const HELP: &'static str = "Create a named HTTP request";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
@@ -66,7 +62,6 @@ impl CmdLineBuilder for CreateRequestBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Create a named request to run. Variables may be used in the form {{variable}}");
         println!("    in the URL, headers, and body. If method is not provided, it will be inferred");
         println!("    from the name of the request, defaulting to GET.");

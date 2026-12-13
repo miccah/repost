@@ -18,10 +18,6 @@ pub(crate) struct CreateVariableBuilder {
 }
 
 impl CmdLineBuilder for CreateVariableBuilder {
-    const ARGS: &'static [ArgKey] = &[ArgKey::Name];
-    const FLAGS: &'static [OptKey] = &[OptKey::Secret];
-    const HELP: &'static str = "Create a variable for an environment";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
@@ -44,7 +40,6 @@ impl CmdLineBuilder for CreateVariableBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Create variables for environments. Names matching those found in requests will");
         println!("    be substituted for the value in the current environment. Variables marked as secret");
         println!("    will not be printed to the screen.");

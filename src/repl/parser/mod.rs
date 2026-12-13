@@ -23,8 +23,9 @@ use nom::{
     bytes::complete::{escaped, tag, take},
     character::complete::{alphanumeric1, none_of, one_of, space0, space1},
     combinator::{cut, eof, map, peek, recognize, verify},
-    sequence::{delimited, terminated, tuple},
+    sequence::{delimited, terminated},
 };
+use spec::CommandSpec;
 use std::iter;
 
 pub(super) use create_request::{CreateRequest, CreateRequestBuilder};
@@ -39,82 +40,102 @@ pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
 pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
 
 macro_rules! commands {
-    ($($( ($( $word:ident )+) => ($kind:ident, $builder:ident) )+$(,)?)*) => {
+    ($(
+        $kind:ident($builder:ident) {
+            words: [$( $word:ident ),+],
+            help: $help:expr,
+            args: [$( $arg:ident ),*],
+            opts: [$( $opt:ident ),*],
+            flags: [$( $flag:ident ),*] $(,)?
+        }
+    ),+ $(,)?) => {
         #[derive(Debug, PartialEq, Clone)]
         pub(crate) enum Command {
-            $($( $kind($kind), )*)*
+            $( $kind($kind), )+
             /// Help for one command, or the command list when `None`.
             Help(Option<Builder>),
         }
 
         #[derive(Debug, PartialEq, Clone)]
         enum CommandKind {
-            $($( $kind, )*)*
+            $( $kind, )+
             Help,
         }
 
+        /// Every command, in the order they're tried and listed.
+        const COMMANDS: &[CommandSpec] = &[
+            $(
+                CommandSpec {
+                    kind: CommandKind::$kind,
+                    words: &[$( CommandKey::$word.completions(), )+],
+                    help: $help,
+                    args: &[$( ArgKey::$arg, )*],
+                    opts: &[$( OptKey::$opt, )*],
+                    flags: &[$( OptKey::$flag, )*],
+                },
+            )+
+            CommandSpec {
+                kind: CommandKind::Help,
+                words: &[CommandKey::Help.completions()],
+                help: "Print this help message",
+                args: &[],
+                opts: &[],
+                flags: &[],
+            },
+        ];
+
         impl CommandKind {
-            const KINDS: &'static [Self] = &[
-                $($( Self::$kind, )*)*
-                Self::Help,
-            ];
-            fn keys(&self) -> &'static [CommandKey] {
-                use CommandKey::*;
-                match self {
-                    $($( Self::$kind => &[$( $word, )*], )*)*
-                    Self::Help => &[Help],
-                }
+            fn spec(&self) -> &'static CommandSpec {
+                COMMANDS
+                    .iter()
+                    .find(|spec| spec.kind == *self)
+                    .expect("every command kind has a spec")
             }
             fn parse(input: &str) -> Result<(&str, Self), ()> {
-                'main: for kind in Self::KINDS.into_iter() {
+                'main: for spec in COMMANDS {
                     let mut input = input;
-                    for key in kind.keys() {
+                    for aliases in spec.words {
                         input = strip_leading_space(input);
-                        input = match tuple((|i| key.parse(i), eow))(input) {
+                        input = match parse_literal(input, aliases) {
                             Ok((input, _)) => input,
                             _ => continue 'main,
                         }
                     }
-                    return Ok((input, kind.to_owned()));
+                    return Ok((input, spec.kind.to_owned()));
                 }
                 Err(())
-            }
-            fn help(&self) -> &'static str {
-                match self {
-                    $($( Self::$kind => $builder::HELP, )*)*
-                    Self::Help => "Print this help message",
-                }
             }
         }
 
         #[derive(Debug, PartialEq, Clone)]
         #[allow(clippy::enum_variant_names, reason = "builders go away in the parser refactor")]
         pub(crate) enum Builder {
-            $($( $builder($builder), )*)*
+            $( $builder($builder), )+
         }
 
         impl Builder {
+            fn spec(&self) -> &'static CommandSpec {
+                match self {
+                    $( Self::$builder(_) => CommandKind::$kind.spec(), )+
+                }
+            }
             pub(crate) fn opts(&self) -> impl Iterator<Item = &OptKey> {
-                let opts = match self {
-                    $($( Self::$builder(_) => $builder::OPTS, )*)*
-                };
-                let flags = match self {
-                    $($( Self::$builder(_) => $builder::FLAGS, )*)*
-                };
-                opts.iter().chain(flags.iter()).chain(iter::once(&OptKey::Help))
+                let spec = self.spec();
+                spec.opts.iter().chain(spec.flags).chain(iter::once(&OptKey::Help))
             }
             pub(crate) fn usage(&self) {
+                println!("{}\n", self.spec().help);
                 match self {
-                    $($( Self::$builder(b) => b.usage(), )*)*
+                    $( Self::$builder(b) => b.usage(), )+
                 }
             }
         }
         pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
             let (rest, kind) = parse_command_kind(input, false).map_err(|_| unknown_command(input))?;
             Ok(match kind {
-                $($(
+                $(
                     CommandKind::$kind => {
-                        let (builder, help) = parse_subcommand::<$builder>(rest)
+                        let (builder, help) = parse_subcommand::<$builder>(kind.spec(), rest)
                             .map_err(|e| e.into_parse_error(input))?;
                         if help {
                             Command::Help(Some(Builder::$builder(builder)))
@@ -122,7 +143,7 @@ macro_rules! commands {
                             Command::$kind($kind::try_from(builder).map_err(|e| locate(e.into(), input))?)
                         }
                     }
-                )*)*
+                )+
                 CommandKind::Help => Command::Help(None),
             })
         }
@@ -130,10 +151,10 @@ macro_rules! commands {
         pub(crate) fn usage() {
             // TODO: better help message
             println!("\nUSAGE:\n    [COMMAND]\n\nCOMMANDS:");
-            for kind in CommandKind::KINDS {
-                let cmd = kind.keys().iter().map(|key| key.completions()[0]).collect::<Vec<_>>().join(" ");
+            for spec in COMMANDS {
+                let cmd = spec.words.iter().map(|aliases| aliases[0]).collect::<Vec<_>>().join(" ");
                 print!("    {cmd:<22}");
-                println!("{}", kind.help());
+                println!("{}", spec.help);
             }
             println!();
         }
@@ -143,16 +164,16 @@ macro_rules! commands {
                 Err(err) => return Ok((None, err)),
             };
             Ok(match kind {
-                $($(
+                $(
                     CommandKind::$kind => {
-                        let (s, (builder, completion)) = parse_subcommand_completion(rest)
+                        let (s, (builder, completion)) = parse_subcommand_completion(kind.spec(), rest)
                             .map_err(|e| NomError::from(e).into_parse_error(input))?;
                         (
                             Some(Builder::$builder(builder)),
                             completion.map(|c| (s, c)),
                         )
                     }
-                )*)*
+                )+
                 CommandKind::Help => (None, None),
             })
         }
@@ -166,7 +187,7 @@ macro_rules! command_keys {
             $($( $key, )*)*
         }
         impl CommandKey {
-            pub(crate) fn completions(&self) -> &'static [&'static str] {
+            pub(crate) const fn completions(&self) -> &'static [&'static str] {
                 match self {
                     $($( CommandKey::$key => &$lits, )*)*
                 }
@@ -291,16 +312,76 @@ macro_rules! command_parsing {
 }
 
 commands!(
-    (Create Request) => (CreateRequest, CreateRequestBuilder),
-    (Create Variable) => (CreateVariable, CreateVariableBuilder),
-    (Print Requests) => (PrintRequests, PrintRequestsBuilder),
-    (Print Variables) => (PrintVariables, PrintVariablesBuilder),
-    (Print Environments) => (PrintEnvironments, PrintEnvironmentsBuilder),
-    (Print Workspaces) => (PrintWorkspaces, PrintWorkspacesBuilder),
-    (Set Environment) => (SetEnvironment, SetEnvironmentBuilder),
-    (Set Workspace) => (SetWorkspace, SetWorkspaceBuilder),
-    (Delete Requests) => (DeleteRequests, DeleteRequestsBuilder),
-    (Delete Variables) => (DeleteVariables, DeleteVariablesBuilder),
+    CreateRequest(CreateRequestBuilder) {
+        words: [Create, Request],
+        help: "Create a named HTTP request",
+        args: [Name, Url],
+        opts: [Header, Method],
+        flags: [],
+    },
+    CreateVariable(CreateVariableBuilder) {
+        words: [Create, Variable],
+        help: "Create a variable for an environment",
+        args: [Name],
+        opts: [],
+        flags: [Secret],
+    },
+    PrintRequests(PrintRequestsBuilder) {
+        words: [Print, Requests],
+        help: "Print existing requests in the workspace",
+        args: [],
+        opts: [],
+        flags: [],
+    },
+    PrintVariables(PrintVariablesBuilder) {
+        words: [Print, Variables],
+        help: "Print existing variables in the workspace",
+        args: [],
+        opts: [],
+        flags: [],
+    },
+    PrintEnvironments(PrintEnvironmentsBuilder) {
+        words: [Print, Environments],
+        help: "Print existing environments in the workspace",
+        args: [],
+        opts: [],
+        flags: [],
+    },
+    PrintWorkspaces(PrintWorkspacesBuilder) {
+        words: [Print, Workspaces],
+        help: "Print available workspaces",
+        args: [],
+        opts: [],
+        flags: [],
+    },
+    SetEnvironment(SetEnvironmentBuilder) {
+        words: [Set, Environment],
+        help: "Set the REPL's environment for variable substitution",
+        args: [Name],
+        opts: [],
+        flags: [],
+    },
+    SetWorkspace(SetWorkspaceBuilder) {
+        words: [Set, Workspace],
+        help: "Set the REPL's workspace",
+        args: [Name],
+        opts: [],
+        flags: [],
+    },
+    DeleteRequests(DeleteRequestsBuilder) {
+        words: [Delete, Requests],
+        help: "Delete requests",
+        args: [],
+        opts: [],
+        flags: [],
+    },
+    DeleteVariables(DeleteVariablesBuilder) {
+        words: [Delete, Variables],
+        help: "Delete variables",
+        args: [],
+        opts: [],
+        flags: [],
+    },
 );
 
 command_parsing!(
@@ -353,10 +434,6 @@ impl ArgKey {
 }
 
 trait CmdLineBuilder: Default {
-    const ARGS: &'static [ArgKey] = &[];
-    const OPTS: &'static [OptKey] = &[];
-    const FLAGS: &'static [OptKey] = &[];
-    const HELP: &'static str = "";
     fn add_arg<S: Into<String>>(&mut self, _: ArgKey, arg: S) -> Result<(), NomError<S>> {
         Err(NomError {
             kind: NomErrorKind::InvalidArg,
@@ -375,9 +452,8 @@ trait CmdLineBuilder: Default {
     fn get_completion(&self, kind: Completion) -> Option<Completion> {
         Some(kind)
     }
-    fn usage(&self) {
-        println!("{}\n", Self::HELP);
-    }
+    /// Details printed after the spec's one line of help.
+    fn usage(&self) {}
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -482,26 +558,33 @@ fn parse_literal<'a>(input: &'a str, aliases: &'static [&'static str]) -> IResul
     Err(nom::Err::Error(NomError::default()))
 }
 
-fn parse_subcommand<B>(input: &str) -> Result<(B, bool), NomError<&str>>
+fn parse_subcommand<'a, B>(
+    spec: &CommandSpec,
+    input: &'a str,
+) -> Result<(B, bool), NomError<&'a str>>
 where
     B: CmdLineBuilder,
 {
-    let parser = |i| _parse_subcommand(i, false);
+    let parser = |i| _parse_subcommand(spec, i, false);
     let (_, (builder, help)): (_, (B, bool)) = map(parser, |(r, _)| r)(input)?;
     Ok((builder, help))
 }
 
-fn parse_subcommand_completion<B>(input: &str) -> IResult<'_, (B, Option<Completion>)>
+fn parse_subcommand_completion<'a, B>(
+    spec: &CommandSpec,
+    input: &'a str,
+) -> IResult<'a, (B, Option<Completion>)>
 where
     B: CmdLineBuilder,
 {
-    map(|i| _parse_subcommand(i, true), |((b, _), c)| (b, c))(input)
+    map(|i| _parse_subcommand(spec, i, true), |((b, _), c)| (b, c))(input)
 }
 
-fn _parse_subcommand<B>(
-    mut input: &str,
+fn _parse_subcommand<'a, B>(
+    spec: &CommandSpec,
+    mut input: &'a str,
     completion: bool,
-) -> IResult<'_, ((B, bool), Option<Completion>)>
+) -> IResult<'a, ((B, bool), Option<Completion>)>
 where
     B: CmdLineBuilder,
 {
@@ -515,7 +598,7 @@ where
         |s: &str| s.is_empty()
     };
     let mut arg_count = 0;
-    let mut arg_key = || match B::ARGS.get(arg_count) {
+    let mut arg_key = || match spec.args.get(arg_count) {
         Some(key) => {
             arg_count += 1;
             key.clone()
@@ -546,7 +629,7 @@ where
             continue;
         }
         // Try to parse any options.
-        for opt in B::OPTS {
+        for opt in spec.opts {
             match opt.parse(input) {
                 // Successfully parsed the option.
                 Ok(ret) => {
@@ -570,7 +653,7 @@ where
             }
         }
         // TODO: Try to parse any flags.
-        for flag in B::FLAGS.iter().chain(iter::once(&OptKey::Help)) {
+        for flag in spec.flags.iter().chain(iter::once(&OptKey::Help)) {
             match flag.parse_flag(input) {
                 // Successfully parsed the flag.
                 Ok(_) if !completion && flag == &OptKey::Help => {
@@ -655,7 +738,7 @@ mod test {
     #[test]
     fn test_create_request() {
         let create_request = |input| {
-            parse_subcommand::<CreateRequestBuilder>(input)
+            parse_subcommand::<CreateRequestBuilder>(CommandKind::CreateRequest.spec(), input)
                 .and_then(|(b, _)| b.try_into().map_err(|_| NomError::default()))
         };
         assert_eq!(
@@ -707,8 +790,12 @@ mod test {
 
     #[test]
     fn test_create_request_complete() {
-        let create_request_completion =
-            |input| parse_subcommand_completion::<CreateRequestBuilder>(input);
+        let create_request_completion = |input| {
+            parse_subcommand_completion::<CreateRequestBuilder>(
+                CommandKind::CreateRequest.spec(),
+                input,
+            )
+        };
         assert_eq!(
             create_request_completion("foo"),
             Ok((

@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -13,10 +13,6 @@ pub(crate) struct PrintEnvironmentsBuilder {
 }
 
 impl CmdLineBuilder for PrintEnvironmentsBuilder {
-    const ARGS: &'static [ArgKey] = &[];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Print existing environments in the workspace";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Unknown => {
@@ -31,7 +27,6 @@ impl CmdLineBuilder for PrintEnvironmentsBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Environments are derived from existing variables. If no filters are");
         println!("    provided, all environments are printed. If one or more more filters");
         println!("    are provided, the output will show environments that match any of the");

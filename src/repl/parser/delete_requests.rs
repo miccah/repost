@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -13,10 +13,6 @@ pub(crate) struct DeleteRequestsBuilder {
 }
 
 impl CmdLineBuilder for DeleteRequestsBuilder {
-    const ARGS: &'static [ArgKey] = &[];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Delete requests";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Unknown => {
@@ -31,7 +27,6 @@ impl CmdLineBuilder for DeleteRequestsBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Delete requests by unique name.");
         println!("\nUSAGE:\n    delete requests [name]...");
         println!("\nARGS:");

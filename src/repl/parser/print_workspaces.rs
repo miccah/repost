@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct PrintWorkspaces {
@@ -12,10 +12,6 @@ pub(crate) struct PrintWorkspacesBuilder {
 }
 
 impl CmdLineBuilder for PrintWorkspacesBuilder {
-    const ARGS: &'static [ArgKey] = &[];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Print available workspaces";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Unknown => {
@@ -30,7 +26,6 @@ impl CmdLineBuilder for PrintWorkspacesBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Print a list of workspaces found in the configured data directory. A");
         println!("    workspace is where all requests and variables are stored. If no filters");
         println!("    are provided, all workspaces are printed. If one or more more filters are");

@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct SetWorkspace {
@@ -12,10 +12,6 @@ pub(crate) struct SetWorkspaceBuilder {
 }
 
 impl CmdLineBuilder for SetWorkspaceBuilder {
-    const ARGS: &'static [ArgKey] = &[ArgKey::Name];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Set the REPL's workspace";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
@@ -30,7 +26,6 @@ impl CmdLineBuilder for SetWorkspaceBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    A workspace is where all requests and variables are stored and is written");
         println!("    to disk for persistence in the configured data directory. The 'playground'");
         println!("    workspace uses in-memory storage and will be lost when repost exits.");

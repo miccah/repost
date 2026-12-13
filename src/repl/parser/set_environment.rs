@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub(crate) struct SetEnvironment {
@@ -12,10 +12,6 @@ pub(crate) struct SetEnvironmentBuilder {
 }
 
 impl CmdLineBuilder for SetEnvironmentBuilder {
-    const ARGS: &'static [ArgKey] = &[ArgKey::Name];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Set the REPL's environment for variable substitution";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Name => {
@@ -30,7 +26,6 @@ impl CmdLineBuilder for SetEnvironmentBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Environments are derived from existing variables. When the REPL has an");
         println!("    environment set, the variables from that environment will be used for");
         println!("    request variable substitution.");

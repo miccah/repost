@@ -1,5 +1,5 @@
 use super::error::{NomError, NomErrorKind};
-use super::{ArgKey, CmdLineBuilder, OptKey};
+use super::{ArgKey, CmdLineBuilder};
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -13,10 +13,6 @@ pub(crate) struct PrintRequestsBuilder {
 }
 
 impl CmdLineBuilder for PrintRequestsBuilder {
-    const ARGS: &'static [ArgKey] = &[];
-    const OPTS: &'static [OptKey] = &[];
-    const HELP: &'static str = "Print existing requests in the workspace";
-
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), NomError<S>> {
         match key {
             ArgKey::Unknown => {
@@ -31,7 +27,6 @@ impl CmdLineBuilder for PrintRequestsBuilder {
     }
     #[rustfmt::skip]
     fn usage(&self) {
-        println!("{}\n", Self::HELP);
         println!("    Print information about requests in the current workspace. If no filters");
         println!("    are provided, all requests are printed. If one or more more filters are");
         println!("    provided, the output will show requests that match any of the given filters.");

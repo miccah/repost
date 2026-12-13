@@ -4,7 +4,6 @@
 use super::{ArgKey, CommandKind, OptKey};
 
 /// The shape of one command.
-#[expect(dead_code, reason = "the commands! macro builds these next")]
 #[derive(Debug)]
 pub(super) struct CommandSpec {
     pub(super) kind: CommandKind,
