@@ -3,6 +3,7 @@ mod create_variable;
 mod delete_requests;
 mod delete_variables;
 mod error;
+mod lex;
 mod print_environments;
 mod print_requests;
 mod print_variables;
