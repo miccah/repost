@@ -6,10 +6,10 @@ use rustyline::{
 };
 use rustyline_derive::{Helper, Highlighter, Hinter, Validator};
 
+use super::state::ReplState;
 use crate::db;
 use crate::error::{Error, Result};
 use crate::repl::parser::{self, ArgKey, Builder, Completion, OptKey};
-use crate::repl::ReplState;
 use std::collections::HashSet;
 use std::iter;
 use tokio::runtime::Handle;

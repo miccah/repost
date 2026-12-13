@@ -1,0 +1,76 @@
+use super::ReplConfig;
+use crate::db::models::Environment;
+use crate::db::Db;
+use crate::error::Result;
+use colored::Colorize;
+use std::collections::HashSet;
+
+/// Session state shared by command execution and tab completion: the
+/// current workspace database and environment.
+#[derive(Clone)]
+pub(super) struct ReplState {
+    pub(super) db: Db,
+    pub(super) conf: ReplConfig,
+    pub(super) env: Option<Environment>,
+}
+
+impl ReplState {
+    pub(super) fn prompt(&self) -> String {
+        let db = self.db.name().yellow();
+        match &self.env {
+            Some(env) => format!("[{}][{}] > ", db, env.name.cyan().bold()),
+            None => format!("[{}] > ", db),
+        }
+    }
+
+    pub(super) async fn set_workspace(&mut self, workspace: Option<String>) -> Result<()> {
+        let workspace = workspace.unwrap_or_else(|| String::from("playground"));
+        if self.db.name() == workspace {
+            return Ok(());
+        }
+        self.db = match workspace.as_ref() {
+            "playground" => Db::new_playground().await?,
+            workspace => {
+                let path = self.conf.data_dir.join(workspace).with_extension("db");
+                Db::new(path.to_string_lossy()).await?
+            }
+        };
+        Ok(())
+    }
+
+    pub(super) async fn set_environment(&mut self, env: Option<Environment>) -> Result<()> {
+        let Some(cand) = env.as_ref() else {
+            self.env = None;
+            return Ok(());
+        };
+        let _: bool = sqlx::query_scalar("SELECT 1 FROM variables WHERE env = ? LIMIT 1")
+            .bind(cand.as_ref())
+            .fetch_one(self.db.pool())
+            .await?;
+        self.env = env;
+        Ok(())
+    }
+
+    pub(super) async fn variables(&self) -> Result<HashSet<String>> {
+        Ok(match &self.env {
+            None => HashSet::new(),
+            Some(env) => {
+                let vars: Vec<String> =
+                    sqlx::query_scalar("SELECT DISTINCT name FROM variables WHERE env = ?")
+                        .bind(&env.name)
+                        .fetch_all(self.db.pool())
+                        .await?;
+                vars.into_iter().collect()
+            }
+        })
+    }
+
+    pub(super) fn workspaces(&self) -> Result<Vec<String>> {
+        Ok(self
+            .conf
+            .dbs()?
+            .into_iter()
+            .map(|db| Db::name_of(&db.to_string_lossy()).to_owned())
+            .collect())
+    }
+}
