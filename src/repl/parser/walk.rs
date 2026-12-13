@@ -467,4 +467,120 @@ mod test {
         assert_eq!(c("c req -- -"), (Some(Arg(ArgKey::Name)), Some("-")));
         assert_eq!(c("c var foo "), (Some(Arg(ArgKey::EnvVal)), None));
     }
+
+    /// Ported from the old parser's `test_parse_command_kind`. The old
+    /// "rest of the line" is now the args in `Matches`.
+    #[test]
+    fn ported_command_kind() {
+        for input in [
+            "create request foo bar",
+            "c req foo bar",
+            "  c   req   foo bar",
+        ] {
+            let p = parse(input);
+            assert_eq!(p.kind, Some(CommandKind::CreateRequest), "{input:?}");
+            assert_eq!(p.matches.args.len(), 2, "{input:?}");
+        }
+        for input in ["create request ", "create request", "create req"] {
+            assert_eq!(parse(input).kind, Some(CommandKind::CreateRequest));
+        }
+        assert_eq!(cursor("create foo"), (cmd(&["create"]), Some("foo")));
+        assert_eq!(cursor("foo"), (cmd(&[]), Some("foo")));
+        assert_eq!(cursor(""), (cmd(&[]), None));
+        for input in ["create foo ", "foo bar", "foo "] {
+            let p = parse(input);
+            assert_eq!((p.kind, p.cursor), (None, None), "{input:?}");
+            assert_eq!(p.errors.len(), 1, "{input:?}");
+        }
+        // Executing "p v" runs it, completing it finishes the word "v".
+        assert_eq!(parse("p v").kind, Some(CommandKind::PrintVariables));
+        assert_eq!(cursor("p v"), (cmd(&["p"]), Some("v")));
+    }
+
+    /// Ported from the old parser's `test_create_request_complete`. One
+    /// change on purpose: the word under the cursor is in `Matches` too,
+    /// since execution needs it.
+    #[test]
+    fn ported_create_request_complete() {
+        use Expect::{Arg, OptValue};
+        let opt_key = Some(Expect::OptKey);
+        let check = |line: &str, args: &[(ArgKey, &str)], headers: &[&str], expect| {
+            let input = format!("create request {line}");
+            let p = parse(&input);
+            let got: Vec<_> = p
+                .matches
+                .args
+                .iter()
+                .map(|(k, v)| (*k, v.as_str()))
+                .collect();
+            assert_eq!(got, args, "{line:?}");
+            let got: Vec<_> = p.matches.opts.iter().map(|(_, v)| v.as_str()).collect();
+            assert_eq!(got, headers, "{line:?}");
+            assert_eq!(p.cursor, expect, "{line:?}");
+        };
+        let name = |v| (ArgKey::Name, v);
+        let url = |v| (ArgKey::Url, v);
+        check("foo", &[name("foo")], &[], Some(Arg(ArgKey::Name)));
+        check(
+            "foo bar",
+            &[name("foo"), url("bar")],
+            &[],
+            Some(Arg(ArgKey::Url)),
+        );
+        check("foo ", &[name("foo")], &[], Some(Arg(ArgKey::Url)));
+        check("foo -", &[name("foo")], &[], opt_key.clone());
+        check(
+            "foo -H f",
+            &[name("foo")],
+            &["f"],
+            Some(OptValue(OptKey::Header)),
+        );
+        check(
+            "foo -H ",
+            &[name("foo")],
+            &[],
+            Some(OptValue(OptKey::Header)),
+        );
+        check("foo --he", &[name("foo")], &[], opt_key);
+        check("-- --foo", &[name("--foo")], &[], Some(Arg(ArgKey::Name)));
+        check(
+            "foo bar baz",
+            &[name("foo"), url("bar")],
+            &[],
+            Some(Arg(ArgKey::Unknown)),
+        );
+        check(
+            "foo -H bar baz",
+            &[name("foo"), url("baz")],
+            &["bar"],
+            Some(Arg(ArgKey::Url)),
+        );
+        check(
+            "foo -H 'bar  ",
+            &[name("foo")],
+            &["bar  "],
+            Some(OptValue(OptKey::Header)),
+        );
+        // This used to be an error with no completion at all.
+        check(
+            "foo bar baz ",
+            &[name("foo"), url("bar")],
+            &[],
+            Some(Arg(ArgKey::Unknown)),
+        );
+    }
+
+    #[test]
+    fn error_earlier_still_yields_matches_and_cursor() {
+        let p = parse("create request foo bar baz -H ");
+        assert_eq!(p.errors[0].to_string(), "unexpected argument 'baz'");
+        assert_eq!(p.matches.args.len(), 2);
+        assert_eq!(p.cursor, Some(Expect::OptValue(OptKey::Header)));
+
+        let p = parse("c var --bogus foo prod=");
+        assert_eq!(p.errors[0].to_string(), "unknown option '--bogus'");
+        assert_eq!(p.matches.args[0], arg(ArgKey::Name, "foo"));
+        assert_eq!(p.cursor, Some(Expect::Arg(ArgKey::EnvVal)));
+        assert_eq!(p.cursor_token.map(|t| t.raw), Some("prod="));
+    }
 }
