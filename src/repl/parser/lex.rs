@@ -17,6 +17,8 @@ pub(super) struct Token<'a> {
     /// is on: the last word with no trailing space, which includes any word
     /// with an unterminated quote.
     pub(super) closed: bool,
+    /// Whether the word opens a quote it never closes.
+    pub(super) unterminated: bool,
 }
 
 /// Split `input` into words separated by whitespace, shell style:
@@ -72,6 +74,7 @@ pub(super) fn lex(input: &str) -> Vec<Token<'_>> {
             },
             span: start..end,
             closed: end < input.len(),
+            unterminated: quote.is_some(),
         });
     }
     tokens
@@ -110,6 +113,8 @@ mod test {
         let tokens = lex("x 'a b");
         assert_eq!(tokens[1].raw, "'a b");
         assert_eq!(tokens[1].value, "a b");
+        assert!(tokens[1].unterminated);
+        assert!(!lex("'a b'")[0].unterminated);
     }
 
     #[test]

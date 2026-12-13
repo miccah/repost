@@ -57,10 +57,6 @@ pub(crate) enum ParseErrorKind {
     UnknownCommand(Vec<&'static str>),
     UnknownOpt,
     /// Holds the option's name, e.g. `--header`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the walker reports missing values")
-    )]
     MissingValue(&'static str),
     ExtraArg,
     /// Holds the argument's label, e.g. `<url>`.

@@ -11,6 +11,7 @@ use super::lex::{lex, Token};
 use super::spec::{self, CommandSpec};
 use super::{ArgKey, CommandKind, OptKey};
 use crate::error::{ParseError, ParseErrorKind};
+use std::ops::Range;
 
 /// What the line gave each part of the command.
 #[derive(Debug, Default, PartialEq, Clone)]
@@ -67,6 +68,7 @@ pub(super) fn parse(input: &str) -> Parsed<'_> {
         for token in &tokens[n..] {
             walk.step(token, &mut parsed);
         }
+        walk.finish(&mut parsed);
     }
     parsed
 }
@@ -85,8 +87,8 @@ struct Walk {
     spec: &'static CommandSpec,
     /// Positional args seen so far.
     args: usize,
-    /// An option whose value is the next word.
-    pending: Option<OptKey>,
+    /// An option whose value is the next word, with where it was typed.
+    pending: Option<(OptKey, String, Range<usize>)>,
     /// Whether `--` was seen, making every later word positional.
     double_dash: bool,
     /// What the last word was.
@@ -105,47 +107,84 @@ impl Walk {
     }
 
     fn step(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) {
+        if token.unterminated {
+            let err = ParseError::new(ParseErrorKind::UnterminatedQuote, token.raw);
+            parsed.errors.push(err.at(token.span.clone()));
+        }
         let role = self.role(token, parsed);
         self.last = Some(role);
     }
 
-    fn role(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) -> Role {
-        let matches = &mut parsed.matches;
-        if let Some(opt) = self.pending.take() {
-            matches.opts.push((opt, token.value.to_string()));
-            return Role::OptValue(opt);
+    /// Record anything left hanging at the end of the line.
+    fn finish(&mut self, parsed: &mut Parsed<'_>) {
+        if let Some(pending) = self.pending.take() {
+            parsed.errors.push(missing_value(pending));
         }
-        if !self.double_dash && token.raw.starts_with('-') {
+    }
+
+    fn role(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) -> Role {
+        let is_opt = !self.double_dash && token.raw.starts_with('-');
+        if let Some(pending) = self.pending.take() {
+            if !is_opt {
+                let opt = pending.0;
+                parsed.matches.opts.push((opt, token.value.to_string()));
+                return Role::OptValue(opt);
+            }
+            // Values can't look like options unless given with `=`.
+            parsed.errors.push(missing_value(pending));
+        }
+        if is_opt {
             if token.raw == "--" {
                 self.double_dash = true;
                 return Role::DoubleDash;
             }
-            let (name, value) = match token.value.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (token.value.as_ref(), None),
+            return self.option(token, parsed);
+        }
+        let key = self.next_arg();
+        if key == ArgKey::Unknown {
+            let err = ParseError::new(ParseErrorKind::ExtraArg, token.raw);
+            parsed.errors.push(err.at(token.span.clone()));
+        } else {
+            parsed.matches.args.push((key, token.value.to_string()));
+        }
+        Role::Arg(key)
+    }
+
+    /// Handle a word that starts with `-`.
+    fn option(&mut self, token: &Token<'_>, parsed: &mut Parsed<'_>) -> Role {
+        let (name, value) = match token.value.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (token.value.as_ref(), None),
+        };
+        // Where the name and value were typed, for errors.
+        let raw_name = token.raw.split('=').next().unwrap_or(token.raw);
+        let name_span = token.span.start..token.span.start + raw_name.len();
+        let value_span = (name_span.end + 1).min(token.span.end)..token.span.end;
+
+        if let Some(opt) = find_opt(self.spec.opts, name) {
+            return match value {
+                Some(value) => {
+                    parsed.matches.opts.push((opt, value.to_string()));
+                    Role::OptValue(opt)
+                }
+                None => {
+                    self.pending = Some((opt, raw_name.to_string(), name_span));
+                    Role::OptKey
+                }
             };
-            if let Some(opt) = find_opt(self.spec.opts, name) {
-                return match value {
-                    Some(value) => {
-                        matches.opts.push((opt, value.to_string()));
-                        Role::OptValue(opt)
-                    }
-                    None => {
-                        self.pending = Some(opt);
-                        Role::OptKey
-                    }
-                };
-            }
-            if let Some(flag) = find_opt(&self.flags(), name) {
-                matches.flags.push(flag);
+        }
+        if let Some(flag) = find_opt(&self.flags(), name) {
+            parsed.matches.flags.push(flag);
+            if value.is_some() {
+                let word = &token.raw[value_span.start - token.span.start..];
+                let err = ParseError::new(ParseErrorKind::ExtraArg, word);
+                parsed.errors.push(err.at(value_span));
             }
             return Role::OptKey;
         }
-        let key = self.next_arg();
-        if key != ArgKey::Unknown {
-            matches.args.push((key, token.value.to_string()));
-        }
-        Role::Arg(key)
+        let err = ParseError::new(ParseErrorKind::UnknownOpt, raw_name);
+        parsed.errors.push(err.at(name_span));
+        Role::OptKey
     }
 
     /// The key for the next positional arg, counting it as taken.
@@ -169,6 +208,11 @@ impl Walk {
         flags.push(OptKey::Help);
         flags
     }
+}
+
+/// An option was given with no value after it.
+fn missing_value((opt, raw, span): (OptKey, String, Range<usize>)) -> ParseError {
+    ParseError::new(ParseErrorKind::MissingValue(opt.completions()[0]), raw).at(span)
 }
 
 /// The option in `keys` that `name` is an alias of.
@@ -279,5 +323,48 @@ mod test {
             parse("delete requests --help").matches.flags,
             [OptKey::Help]
         );
+    }
+
+    /// Each error as "message @ span".
+    fn errors(input: &str) -> Vec<String> {
+        parse(input)
+            .errors
+            .iter()
+            .map(|e| format!("{e} @ {:?}", e.span))
+            .collect()
+    }
+
+    #[test]
+    fn errors_keep_walking() {
+        assert_eq!(
+            errors("c req foo bar baz --bogus -H"),
+            [
+                "unexpected argument 'baz' @ Some(14..17)",
+                "unknown option '--bogus' @ Some(18..25)",
+                "missing value for '--header' @ Some(26..28)",
+            ]
+        );
+        assert_eq!(
+            errors("c req -H --x foo"),
+            [
+                "missing value for '--header' @ Some(6..8)",
+                "unknown option '--x' @ Some(9..12)",
+            ]
+        );
+        assert_eq!(
+            errors("c var -s=1 foo --foo-bar=2"),
+            [
+                "unexpected argument '1' @ Some(9..10)",
+                "unknown option '--foo-bar' @ Some(15..24)",
+            ]
+        );
+        assert_eq!(
+            errors("c req foo 'bar"),
+            ["unterminated quote: 'bar @ Some(10..14)"]
+        );
+        // The walk still collects everything around the errors.
+        let p = parse("c req --bogus foo -H 'a: b' bar baz");
+        assert_eq!(p.matches.args.len(), 2);
+        assert_eq!(p.matches.opts, [opt(OptKey::Header, "a: b")]);
     }
 }
