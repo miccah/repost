@@ -26,3 +26,4 @@ colored = "2.0"
 
 [lints.rust]
 unreachable_pub = "warn"
+missing_docs = "warn"

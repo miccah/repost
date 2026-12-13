@@ -3,8 +3,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 
+/// Configuration for a [`Repl`](super::Repl) session.
 #[derive(Clone)]
 pub struct ReplConfig {
+    /// Directory holding the workspace databases and command history.
     pub data_dir: PathBuf,
 }
 

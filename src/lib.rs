@@ -1,3 +1,6 @@
+//! `repost` is an interpreter to define and send HTTP requests for multiple
+//! environments.
+
 mod cmd;
 mod db;
 mod error;

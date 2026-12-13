@@ -1,3 +1,5 @@
+//! The `repost` REPL binary.
+
 use repost::Result;
 use repost::{Repl, ReplConfig};
 

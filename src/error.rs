@@ -1,3 +1,4 @@
+/// Result type used throughout `repost`.
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(thiserror::Error, Debug)]
