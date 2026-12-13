@@ -3,10 +3,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("DbError: {0}")]
-    DbError(#[from] sqlx::Error),
+    Db(#[from] sqlx::Error),
 
     #[error("JSONError: {0}")]
-    JSONError(#[from] serde_json::Error),
+    Json(#[from] serde_json::Error),
 
     #[error("InvalidBodyKind: {0}")]
     InvalidBodyKind(String),
@@ -15,7 +15,7 @@ pub enum Error {
     MissingBodyKind,
 
     #[error("UTF-8 Error: {0}")]
-    Utf8Error(#[from] std::string::FromUtf8Error),
+    Utf8(#[from] std::string::FromUtf8Error),
 
     #[error("InvalidMethod: {0}")]
     InvalidMethod(#[from] http::method::InvalidMethod),
@@ -24,10 +24,10 @@ pub enum Error {
     ConfigDataToStr,
 
     #[error("IOError: {0}")]
-    IOError(#[from] std::io::Error),
+    Io(#[from] std::io::Error),
 
     #[error("ParseError: {0}")]
-    ParseError(&'static str),
+    Parse(&'static str),
 
     #[error("Infallible")]
     Infallible(#[from] std::convert::Infallible),

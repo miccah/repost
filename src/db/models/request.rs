@@ -20,7 +20,7 @@ pub struct DbRequest {
 impl From<Request> for DbRequest {
     fn from(req: Request) -> Self {
         Self {
-            name: req.name.into(),
+            name: req.name,
             method: req.method.to_string(),
             url: req.url.to_string(),
             // Serialization can fail if `T`'s implementation of `Serialize` decides to fail, or if
@@ -28,7 +28,7 @@ impl From<Request> for DbRequest {
             // known types, which should never fail and can be safely unwrapped.
             headers: serde_json::to_string(&req.headers).unwrap(),
             body_kind: req.body.as_ref().map(|b| b.kind().to_string()),
-            body: req.body.map(|body| body.as_bytes()),
+            body: req.body.map(|body| body.into_bytes()),
         }
     }
 }
@@ -56,7 +56,7 @@ pub enum RequestBody {
 }
 
 impl RequestBody {
-    fn as_bytes(self) -> Vec<u8> {
+    fn into_bytes(self) -> Vec<u8> {
         match self {
             Self::Blob(body) => body,
             Self::Payload(v) => v.to_string().as_bytes().to_owned(),
@@ -189,7 +189,7 @@ impl TryFrom<DbRequest> for Request {
             })
             .transpose()?;
         Ok(Self {
-            name: req.name.into(),
+            name: req.name,
             method: req.method.parse()?,
             url: req.url.into(),
             headers,

@@ -24,8 +24,14 @@ impl CmdLineBuilder for CreateVariableBuilder {
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Name => Ok(self.name = Some(arg.into())),
-            ArgKey::Unknown => Ok(self.env_vals.push(arg.into())),
+            ArgKey::Name => {
+                self.name = Some(arg.into());
+                Ok(())
+            }
+            ArgKey::Unknown => {
+                self.env_vals.push(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,
@@ -56,10 +62,10 @@ impl TryFrom<CreateVariableBuilder> for CreateVariable {
     type Error = Error;
     fn try_from(builder: CreateVariableBuilder) -> Result<Self, Self::Error> {
         if builder.name.is_none() {
-            return Err(Error::ParseError("Missing required argument: NAME"));
+            return Err(Error::Parse("Missing required argument: NAME"));
         }
-        if builder.env_vals.len() == 0 {
-            return Err(Error::ParseError("Expected at least one ENV=VAL argument"));
+        if builder.env_vals.is_empty() {
+            return Err(Error::Parse("Expected at least one ENV=VAL argument"));
         }
         Ok(CreateVariable {
             name: builder.name.unwrap(),
@@ -75,7 +81,7 @@ impl TryFrom<CreateVariable> for cmd::CreateVariableArgs {
         let env_val = |h: String| {
             h.split_once('=')
                 .map(|(k, v)| (k.to_string(), v.to_string()))
-                .ok_or(Error::ParseError("Invalid environment value pair"))
+                .ok_or(Error::Parse("Invalid environment value pair"))
         };
         Ok(Self {
             name: args.name,

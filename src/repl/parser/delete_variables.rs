@@ -19,7 +19,10 @@ impl CmdLineBuilder for DeleteVariablesBuilder {
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Unknown => Ok(self.name_or_ids.push(arg.into())),
+            ArgKey::Unknown => {
+                self.name_or_ids.push(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,

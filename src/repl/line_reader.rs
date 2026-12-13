@@ -40,8 +40,8 @@ impl LineReader {
     pub fn read_line(&mut self, input: &mut String, prompt: &str) -> Option<()> {
         input.clear();
         let readline = match self.line.take() {
-            Some(line) => self.reader.readline_with_initial(&prompt, (&line, "")),
-            None => self.reader.readline(&prompt),
+            Some(line) => self.reader.readline_with_initial(prompt, (&line, "")),
+            None => self.reader.readline(prompt),
         };
         match readline {
             Ok(line) => {
@@ -105,8 +105,7 @@ impl Completer for CommandCompleter {
                 .filter_map(|cmd| {
                     cmd.completions()
                         .iter()
-                        .filter(|cand| cand.starts_with(prefix))
-                        .next()
+                        .find(|cand| cand.starts_with(prefix))
                 })
                 .copied()
                 .filter(|cand| cand.starts_with(prefix))
@@ -171,7 +170,7 @@ impl CommandCompleter {
             Builder::CreateVariableBuilder(b) => self.create_variable(prefix, b, completion).await,
             Builder::DeleteRequestsBuilder(b) => self.delete_requests(b).await,
             Builder::DeleteVariablesBuilder(b) => self.delete_variables(b).await,
-            _ => return Err(Error::ParseError("Unsupported completion")),
+            _ => return Err(Error::Parse("Unsupported completion")),
         }?
         .into_iter()
         .filter(|cand| cand.starts_with(prefix))
@@ -219,11 +218,11 @@ impl CommandCompleter {
                     .collect())
                 }
             }
-            Completion::Arg(ArgKey::URL) => {
+            Completion::Arg(ArgKey::Url) => {
                 // TODO
-                Err(Error::ParseError("not implemented"))
+                Err(Error::Parse("not implemented"))
             }
-            Completion::Arg(_) => Err(Error::ParseError("no completions")),
+            Completion::Arg(_) => Err(Error::Parse("no completions")),
             Completion::OptValue(OptKey::Header) => Ok(Self::COMMON_HEADERS
                 .iter()
                 .map(SmartCompletion::header_key)
@@ -232,7 +231,7 @@ impl CommandCompleter {
                 .iter()
                 .map(SmartCompletion::method)
                 .collect()),
-            _ => Err(Error::ParseError("no completions")),
+            _ => Err(Error::Parse("no completions")),
         }
     }
 
@@ -337,7 +336,7 @@ impl CommandCompleter {
     async fn set_workspace(&self, completion: Completion) -> Result<Vec<SmartCompletion>> {
         let candidates = match completion {
             Completion::Arg(ArgKey::Name) => self.state.workspaces()?,
-            _ => return Err(Error::ParseError("Invalid completion")),
+            _ => return Err(Error::Parse("Invalid completion")),
         };
         Ok(candidates
             .into_iter()
@@ -354,7 +353,7 @@ impl CommandCompleter {
                     .fetch_all(self.state.db.pool())
                     .await?
             }
-            _ => return Err(Error::ParseError("Invalid completion")),
+            _ => return Err(Error::Parse("Invalid completion")),
         }
         .into_iter()
         .filter(|e| {

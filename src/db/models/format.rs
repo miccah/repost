@@ -1,7 +1,7 @@
 use comfy_table::Table;
 use std::io;
 
-pub const TABLE_FORMAT: &'static str = "||--+-++|    ++++++";
+pub const TABLE_FORMAT: &str = "||--+-++|    ++++++";
 
 pub trait DisplayTable {
     const HEADER: &'static [&'static str];
@@ -57,12 +57,12 @@ impl DisplayTable for super::Request {
             .map(|(k, v)| k.to_string() + ": " + v.as_str())
             .fold(String::new(), |s, h| s + h.as_str() + "\n");
         let headers = headers.trim();
-        table.add_row(&[
+        table.add_row([
             &self.name,
-            &self.method.to_string(),
+            self.method.as_ref(),
             &self.url.to_string(),
             headers,
-            &self.body.as_ref().map(|b| b.kind()).unwrap_or_default(),
+            self.body.as_ref().map(|b| b.kind()).unwrap_or_default(),
         ]);
     }
 }
@@ -71,7 +71,7 @@ impl DisplayTable for super::Environment {
     const HEADER: &'static [&'static str] = &["environment"];
 
     fn build(&self, table: &mut Table) {
-        table.add_row(&[&self.name]);
+        table.add_row([&self.name]);
     }
 }
 
@@ -80,11 +80,12 @@ impl DisplayTable for super::Variable {
 
     fn build(&self, table: &mut Table) {
         // TODO: Add unique color.
-        let value = self
-            .is_secret
-            .then_some("*****")
-            .unwrap_or_else(|| self.value.as_ref().map(|s| s.as_str()).unwrap_or(""));
-        table.add_row(&[
+        let value = if self.is_secret {
+            "*****"
+        } else {
+            self.value.as_deref().unwrap_or("")
+        };
+        table.add_row([
             &self.id.map(|id| id.to_string()).unwrap_or_default(),
             &self.name,
             &self.env.name,
@@ -97,27 +98,27 @@ impl DisplayTable for super::Variable {
 impl DisplayTable for &str {
     const HEADER: &'static [&'static str] = &[];
     fn build(&self, table: &mut Table) {
-        table.add_row(&[self]);
+        table.add_row([self]);
     }
 }
 
 impl DisplayTable for (&str, &str) {
     const HEADER: &'static [&'static str] = &[];
     fn build(&self, table: &mut Table) {
-        table.add_row(&[self.0, self.1]);
+        table.add_row([self.0, self.1]);
     }
 }
 
 impl DisplayTable for String {
     const HEADER: &'static [&'static str] = &[];
     fn build(&self, table: &mut Table) {
-        table.add_row(&[&self]);
+        table.add_row([&self]);
     }
 }
 
 impl DisplayTable for (String, String) {
     const HEADER: &'static [&'static str] = &[];
     fn build(&self, table: &mut Table) {
-        table.add_row(&[&self.0, &self.1]);
+        table.add_row([&self.0, &self.1]);
     }
 }

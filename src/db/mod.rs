@@ -162,9 +162,7 @@ pub(crate) use vec_into;
 
 #[cfg(test)]
 mod test {
-    use super::models::{
-        Action, ActionKind, DbAction, DbRequest, DbVariable, Request, Variable,
-    };
+    use super::models::{Action, ActionKind, DbAction, DbRequest, DbVariable, Request, Variable};
     use super::Db;
     use std::convert::TryInto;
 

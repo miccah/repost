@@ -15,7 +15,7 @@ async fn main() -> Result<()> {
         if repl.get_input(&mut input).is_none() {
             break;
         }
-        if input == "" {
+        if input.is_empty() {
             continue;
         }
 

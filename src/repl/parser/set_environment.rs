@@ -18,7 +18,10 @@ impl CmdLineBuilder for SetEnvironmentBuilder {
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Name => Ok(self.environment = Some(arg.into())),
+            ArgKey::Name => {
+                self.environment = Some(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,

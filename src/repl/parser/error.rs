@@ -1,5 +1,4 @@
 use crate::error::Error;
-use nom;
 
 pub type IResult<'a, O> = nom::IResult<&'a str, O, ParseError<&'a str>>;
 
@@ -33,9 +32,9 @@ impl<I> nom::error::ParseError<I> for ParseError<I> {
 impl<I> From<ParseError<I>> for Error {
     fn from(err: ParseError<I>) -> Self {
         match err.kind {
-            ParseErrorKind::Unknown => Error::ParseError("unknown"),
-            ParseErrorKind::InvalidArg => Error::ParseError("invalid argument"),
-            ParseErrorKind::InvalidOpt => Error::ParseError("invalid option"),
+            ParseErrorKind::Unknown => Error::Parse("unknown"),
+            ParseErrorKind::InvalidArg => Error::Parse("invalid argument"),
+            ParseErrorKind::InvalidOpt => Error::Parse("invalid option"),
         }
     }
 }

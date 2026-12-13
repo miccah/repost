@@ -81,6 +81,7 @@ macro_rules! commands {
         }
 
         #[derive(Debug, PartialEq, Clone)]
+        #[allow(clippy::enum_variant_names, reason = "builders go away in the parser refactor")]
         pub enum Builder {
             $($( $builder($builder), )*)*
         }
@@ -102,7 +103,7 @@ macro_rules! commands {
             }
         }
         pub fn parse_command(input: &str) -> Result<Command, Error> {
-            let (rest, kind) = parse_command_kind(input, false).map_err(|_| Error::ParseError("parse_command error"))?;
+            let (rest, kind) = parse_command_kind(input, false).map_err(|_| Error::Parse("parse_command error"))?;
             Ok(match kind {
                 $($(
                     CommandKind::$kind => {
@@ -124,7 +125,7 @@ macro_rules! commands {
                     }
                     println!();
                     // TODO: indicate help message was printed
-                    return Err(Error::ParseError("help"));
+                    return Err(Error::Parse("help"));
                 }
             })
         }
@@ -143,7 +144,7 @@ macro_rules! commands {
                         )
                     }
                 )*)*
-                CommandKind::Help => return Err(Error::ParseError("help")),
+                CommandKind::Help => return Err(Error::Parse("help")),
             })
         }
     }
@@ -156,7 +157,7 @@ macro_rules! command_keys {
             $($( $key, )*)*
         }
         impl CommandKey {
-            pub fn completions<'a>(&'a self) -> &'static [&'static str] {
+            pub fn completions(&self) -> &'static [&'static str] {
                 match self {
                     $($( CommandKey::$key => &$lits, )*)*
                 }
@@ -180,7 +181,7 @@ macro_rules! opt_keys {
         }
 
         impl OptKey {
-            pub fn completions<'a>(&'a self) -> &'static [&'static str] {
+            pub fn completions(&self) -> &'static [&'static str] {
                 match &self {
                     OptKey::Unknown => &[],
                     $($( OptKey::$key => &$lits, )*)*
@@ -323,7 +324,7 @@ opt_keys!(
 pub enum ArgKey {
     Unknown,
     Name,
-    URL,
+    Url,
 }
 
 trait CmdLineBuilder: Default {
@@ -440,7 +441,7 @@ where
     let done_parsing = if completion {
         |s: &str| terminated(word, space1)(s).is_err()
     } else {
-        |s: &str| s.len() == 0
+        |s: &str| s.is_empty()
     };
     let mut arg_count = 0;
     let mut arg_key = || match B::ARGS.get(arg_count) {
@@ -480,7 +481,7 @@ where
                 Ok(ret) => {
                     (input, arg) = ret;
                     let opt = opt.to_owned();
-                    if completion && input.len() == 0 {
+                    if completion && input.is_empty() {
                         let completion = builder.get_completion(Completion::OptValue(opt));
                         return Ok((arg, ((builder, false), completion)));
                     }
@@ -498,7 +499,7 @@ where
             }
         }
         // TODO: Try to parse any flags.
-        for flag in B::FLAGS.into_iter().chain(iter::once(&OptKey::Help)) {
+        for flag in B::FLAGS.iter().chain(iter::once(&OptKey::Help)) {
             match flag.parse_flag(input) {
                 // Successfully parsed the flag.
                 Ok(_) if !completion && flag == &OptKey::Help => {
@@ -507,7 +508,7 @@ where
                 Ok(ret) => {
                     (input, arg) = ret;
                     let flag = flag.to_owned();
-                    if completion && input.len() == 0 {
+                    if completion && input.is_empty() {
                         let completion = builder.get_completion(Completion::OptKey);
                         return Ok((arg, ((builder, false), completion)));
                     }
@@ -543,8 +544,8 @@ where
 #[cfg(test)]
 mod test {
     use super::create_request::*;
-    use super::*;
     use super::ParseError;
+    use super::*;
 
     #[test]
     fn test_print() {
@@ -553,7 +554,7 @@ mod test {
         assert_eq!(print("get"), Ok(("", "get")));
         assert_eq!(print("show"), Ok(("", "show")));
         assert_eq!(print("p"), Ok(("", "p")));
-        assert!(matches!(print("gets"), Err(_)));
+        assert!(print("gets").is_err());
     }
 
     #[test]
@@ -571,13 +572,13 @@ mod test {
         for (input, expected) in tests {
             assert_eq!(opt_header(input), Ok(("", *expected)));
         }
-        assert!(matches!(opt_header("-H"), Err(_)));
-        assert!(matches!(opt_header("--header"), Err(_)));
-        assert!(matches!(opt_header("--header "), Err(_)));
-        assert!(matches!(opt_header("--header="), Err(_)));
-        assert!(matches!(opt_header("--header -H"), Err(_)));
-        assert!(matches!(opt_header("--header --foo"), Err(_)));
-        assert!(matches!(opt_header("--oops"), Err(_)));
+        assert!(opt_header("-H").is_err());
+        assert!(opt_header("--header").is_err());
+        assert!(opt_header("--header ").is_err());
+        assert!(opt_header("--header=").is_err());
+        assert!(opt_header("--header -H").is_err());
+        assert!(opt_header("--header --foo").is_err());
+        assert!(opt_header("--oops").is_err());
     }
 
     #[test]
@@ -626,11 +627,11 @@ mod test {
                 body: None,
             })
         );
-        assert!(matches!(create_request("foo bar baz"), Err(_)));
-        assert!(matches!(create_request("--foo --bar"), Err(_)));
-        assert!(matches!(create_request("--foo"), Err(_)));
-        assert!(matches!(create_request("foo bar -X"), Err(_)));
-        assert!(matches!(create_request("foo"), Err(_)));
+        assert!(create_request("foo bar baz").is_err());
+        assert!(create_request("--foo --bar").is_err());
+        assert!(create_request("--foo").is_err());
+        assert!(create_request("foo bar -X").is_err());
+        assert!(create_request("foo").is_err());
     }
 
     #[test]
@@ -665,7 +666,7 @@ mod test {
                         headers: vec![],
                         body: None,
                     },
-                    Some(Completion::Arg(ArgKey::URL))
+                    Some(Completion::Arg(ArgKey::Url))
                 ),
             ))
         );
@@ -681,7 +682,7 @@ mod test {
                         headers: vec![],
                         body: None,
                     },
-                    Some(Completion::Arg(ArgKey::URL))
+                    Some(Completion::Arg(ArgKey::Url))
                 ),
             ))
         );
@@ -793,7 +794,7 @@ mod test {
                         headers: vec!["bar".to_string()],
                         body: None,
                     },
-                    Some(Completion::Arg(ArgKey::URL))
+                    Some(Completion::Arg(ArgKey::Url))
                 ),
             ))
         );
@@ -813,7 +814,7 @@ mod test {
                 ),
             ))
         );
-        assert!(matches!(create_request_completion("foo bar baz "), Err(_)));
+        assert!(create_request_completion("foo bar baz ").is_err());
     }
 
     #[test]

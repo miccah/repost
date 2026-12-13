@@ -18,7 +18,10 @@ impl CmdLineBuilder for PrintWorkspacesBuilder {
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Unknown => Ok(self.filters.push(arg.into())),
+            ArgKey::Unknown => {
+                self.filters.push(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,

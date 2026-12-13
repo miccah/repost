@@ -17,15 +17,15 @@ pub struct DbVariable {
     pub timestamp: DateTime<Local>,
 }
 
-impl<'a> From<Variable> for DbVariable {
+impl From<Variable> for DbVariable {
     fn from(var: Variable) -> Self {
         Self {
             id: var.id.unwrap_or(0),
-            name: var.name.into(),
-            env: var.env.name.into(),
-            value: var.value.map(|cow| cow.into()),
+            name: var.name,
+            env: var.env.name,
+            value: var.value,
             is_secret: var.is_secret,
-            source: var.source.into(),
+            source: var.source,
             timestamp: var.timestamp,
         }
     }
@@ -109,11 +109,11 @@ impl From<DbVariable> for Variable {
     fn from(var: DbVariable) -> Self {
         Self {
             id: Some(var.id),
-            name: var.name.into(),
+            name: var.name,
             env: var.env.into(),
-            value: var.value.map(|s| s.into()),
+            value: var.value,
             is_secret: var.is_secret,
-            source: var.source.into(),
+            source: var.source,
             timestamp: var.timestamp,
         }
     }

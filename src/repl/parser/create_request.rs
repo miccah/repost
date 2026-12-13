@@ -25,14 +25,20 @@ pub struct CreateRequestBuilder {
 }
 
 impl CmdLineBuilder for CreateRequestBuilder {
-    const ARGS: &'static [ArgKey] = &[ArgKey::Name, ArgKey::URL];
+    const ARGS: &'static [ArgKey] = &[ArgKey::Name, ArgKey::Url];
     const OPTS: &'static [OptKey] = &[OptKey::Header, OptKey::Method];
     const HELP: &'static str = "Create a named HTTP request";
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Name => Ok(self.name = Some(arg.into())),
-            ArgKey::URL => Ok(self.url = Some(arg.into())),
+            ArgKey::Name => {
+                self.name = Some(arg.into());
+                Ok(())
+            }
+            ArgKey::Url => {
+                self.url = Some(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,
@@ -79,10 +85,10 @@ impl TryFrom<CreateRequestBuilder> for CreateRequest {
     type Error = Error;
     fn try_from(builder: CreateRequestBuilder) -> Result<Self, Self::Error> {
         if builder.name.is_none() {
-            return Err(Error::ParseError("Missing required argument: NAME"));
+            return Err(Error::Parse("Missing required argument: NAME"));
         }
         if builder.url.is_none() {
-            return Err(Error::ParseError("Missing required argument: URL"));
+            return Err(Error::Parse("Missing required argument: URL"));
         }
         Ok(CreateRequest {
             name: builder.name.unwrap(),
@@ -100,7 +106,7 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
         let header = |h: String| {
             h.split_once(':')
                 .map(|(k, v)| (k.to_string(), v.trim_start().to_string()))
-                .ok_or(Error::ParseError("Invalid header"))
+                .ok_or(Error::Parse("Invalid header"))
         };
         let method_from_name = args
             .name

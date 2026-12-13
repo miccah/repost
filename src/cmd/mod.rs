@@ -53,7 +53,7 @@ impl<'db> Cmd<'db> {
                     .fetch_all(self.db.pool())
                     .await
                     .unwrap_or_else(|_| Vec::new());
-            if vars.len() == 0 {
+            if vars.is_empty() {
                 eprintln!("[!] No variable with name or ID: '{}'", name_or_id);
                 continue;
             }

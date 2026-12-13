@@ -18,7 +18,10 @@ impl CmdLineBuilder for SetWorkspaceBuilder {
 
     fn add_arg<S: Into<String>>(&mut self, key: ArgKey, arg: S) -> Result<(), ParseError<S>> {
         match key {
-            ArgKey::Name => Ok(self.workspace = Some(arg.into())),
+            ArgKey::Name => {
+                self.workspace = Some(arg.into());
+                Ok(())
+            }
             _ => Err(ParseError {
                 kind: ParseErrorKind::InvalidArg,
                 word: arg,
