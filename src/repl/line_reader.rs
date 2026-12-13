@@ -99,8 +99,8 @@ impl Completer for CommandCompleter {
             Some((prefix, _)) => prefix,
             _ => "",
         };
-        let candidates = match completion {
-            Some((_, Completion::Command(cmds))) => cmds
+        let candidates = match (builder, completion) {
+            (_, Some((_, Completion::Command(cmds)))) => cmds
                 .iter()
                 .filter_map(|cmd| {
                     cmd.completions()
@@ -112,8 +112,7 @@ impl Completer for CommandCompleter {
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),
-            Some((_, Completion::OptKey)) => builder
-                .unwrap()
+            (Some(builder), Some((_, Completion::OptKey))) => builder
                 .opts()
                 .flat_map(|opt| opt.completions())
                 .copied()
@@ -121,16 +120,15 @@ impl Completer for CommandCompleter {
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),
-            Some((_, completion)) => {
+            (Some(builder), Some((_, completion))) => {
                 return Ok(tokio::task::block_in_place(|| {
                     Handle::current().block_on(async {
-                        self.smart_complete(line, prefix, builder.unwrap(), completion)
-                            .await
+                        self.smart_complete(line, prefix, builder, completion).await
                     })
                 })
                 .unwrap_or_default());
             }
-            None => vec![],
+            _ => vec![],
         };
 
         Ok((line.len() - prefix.len(), candidates))
@@ -255,9 +253,10 @@ impl CommandCompleter {
             }
             Completion::Arg(_) => {
                 // environment=value completion
-                // If ArgKey::Name is not the completion, builder.name has a value and it
-                // is safe to unwrap here.
-                let name = builder.name.unwrap();
+                // If ArgKey::Name is not the completion, builder.name has a value.
+                let Some(name) = builder.name else {
+                    return Ok(vec![]);
+                };
                 match prefix.split_once('=') {
                     None => {
                         // Environment part of the environment=value completion.

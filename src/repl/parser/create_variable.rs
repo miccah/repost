@@ -61,14 +61,14 @@ impl CmdLineBuilder for CreateVariableBuilder {
 impl TryFrom<CreateVariableBuilder> for CreateVariable {
     type Error = Error;
     fn try_from(builder: CreateVariableBuilder) -> Result<Self, Self::Error> {
-        if builder.name.is_none() {
+        let Some(name) = builder.name else {
             return Err(Error::Parse("Missing required argument: NAME"));
-        }
+        };
         if builder.env_vals.is_empty() {
             return Err(Error::Parse("Expected at least one ENV=VAL argument"));
         }
         Ok(CreateVariable {
-            name: builder.name.unwrap(),
+            name,
             env_vals: builder.env_vals,
             is_secret: builder.is_secret.unwrap_or(false),
         })

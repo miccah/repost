@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Error, FromRow, SqlitePool};
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
+use std::sync::LazyLock;
 
 #[derive(Debug, FromRow, PartialEq)]
 pub(crate) struct DbVariable {
@@ -150,9 +151,10 @@ where
     T: Into<String>,
 {
     fn from(source: T) -> Self {
+        static RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\{(\w[\w\d-]*)\}").expect("variable regex is valid"));
         let source = source.into();
-        // TODO: lazy static
-        let re = Regex::new(r"\{(\w[\w\d-]*)\}").unwrap();
+        let re = &*RE;
         let mut vars = HashSet::new();
         for cap in re.captures_iter(&source) {
             vars.insert(cap[1].to_string());

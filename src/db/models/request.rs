@@ -24,8 +24,8 @@ impl From<Request> for DbRequest {
             url: req.url.to_string(),
             // Serialization can fail if `T`'s implementation of `Serialize` decides to fail, or if
             // `T` contains a map with non-string keys. We are serializing a vector of tuples with
-            // known types, which should never fail and can be safely unwrapped.
-            headers: serde_json::to_string(&req.headers).unwrap(),
+            // known types, which should never fail.
+            headers: serde_json::to_string(&req.headers).expect("headers serialize to JSON"),
             body_kind: req.body.as_ref().map(|b| b.kind().to_string()),
             body: req.body.map(|body| body.into_bytes()),
         }

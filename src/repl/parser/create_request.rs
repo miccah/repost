@@ -84,15 +84,15 @@ impl CmdLineBuilder for CreateRequestBuilder {
 impl TryFrom<CreateRequestBuilder> for CreateRequest {
     type Error = Error;
     fn try_from(builder: CreateRequestBuilder) -> Result<Self, Self::Error> {
-        if builder.name.is_none() {
+        let Some(name) = builder.name else {
             return Err(Error::Parse("Missing required argument: NAME"));
-        }
-        if builder.url.is_none() {
+        };
+        let Some(url) = builder.url else {
             return Err(Error::Parse("Missing required argument: URL"));
-        }
+        };
         Ok(CreateRequest {
-            name: builder.name.unwrap(),
-            url: builder.url.unwrap(),
+            name,
+            url,
             headers: builder.headers,
             method: builder.method,
             body: builder.body,

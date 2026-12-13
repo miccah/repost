@@ -119,11 +119,10 @@ impl ReplState {
     }
 
     async fn set_environment(&mut self, env: Option<Environment>) -> Result<()> {
-        if env.is_none() {
+        let Some(cand) = env.as_ref() else {
             self.env = None;
             return Ok(());
-        }
-        let cand = env.as_ref().unwrap();
+        };
         let _: bool = sqlx::query_scalar("SELECT 1 FROM variables WHERE env = ? LIMIT 1")
             .bind(cand.as_ref())
             .fetch_one(self.db.pool())
