@@ -13,6 +13,10 @@ pub(super) struct Token<'a> {
     pub(super) value: Cow<'a, str>,
     /// Byte range of `raw` in the input line.
     pub(super) span: Range<usize>,
+    /// Whether whitespace ended the word. `false` for the word the cursor
+    /// is on: the last word with no trailing space, which includes any word
+    /// with an unterminated quote.
+    pub(super) closed: bool,
 }
 
 /// Split `input` into words separated by whitespace, shell style:
@@ -71,6 +75,7 @@ pub(super) fn lex(input: &str) -> Vec<Token<'_>> {
                 Cow::Owned(value)
             },
             span: start..end,
+            closed: end < input.len(),
         });
     }
     tokens
@@ -109,5 +114,14 @@ mod test {
         let tokens = lex("x 'a b");
         assert_eq!(tokens[1].raw, "'a b");
         assert_eq!(tokens[1].value, "a b");
+    }
+
+    #[test]
+    fn closed() {
+        let closed = |input| lex(input).iter().map(|t| t.closed).collect::<Vec<_>>();
+        assert_eq!(closed("a b"), [true, false]);
+        assert_eq!(closed("a b "), [true, true]);
+        assert_eq!(closed("a 'b "), [true, false]);
+        assert_eq!(closed(r"a b\"), [true, false]);
     }
 }
