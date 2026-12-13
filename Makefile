@@ -31,6 +31,11 @@ clippy:
 test:
 	cargo test
 
+# Slow, so it runs on demand instead of in `check`.
+.PHONY: mutants
+mutants:
+	cargo mutants --file 'src/repl/parser/**'
+
 .PHONY: clean
 clean:
 	$(RM) target/debug/repost

@@ -18,6 +18,7 @@
         packages = with pkgs; [
           cargo
           cargo-insta
+          cargo-mutants
           clippy
           rustc
           rustfmt
