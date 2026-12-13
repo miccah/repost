@@ -24,6 +24,9 @@
           rustfmt
           rust-analyzer
         ];
+        shellHook = ''
+          git config core.hooksPath .githooks
+        '';
       };
     };
 }
