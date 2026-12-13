@@ -65,6 +65,10 @@ pub(crate) enum ParseErrorKind {
     /// The value parsed but isn't valid. Holds what was expected.
     InvalidValue(&'static str),
     /// Something the old nom parser can't explain any better.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "deleted with the nom parser in section 8")
+    )]
     Unexpected,
 }
 

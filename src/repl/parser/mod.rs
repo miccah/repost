@@ -1,3 +1,11 @@
+#![cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the old nom parser is only used by tests until section 8 deletes it"
+    )
+)]
+
 mod create_request;
 mod create_variable;
 mod delete_requests;
@@ -39,7 +47,7 @@ pub(super) use print_variables::{PrintVariables, PrintVariablesBuilder};
 pub(super) use print_workspaces::{PrintWorkspaces, PrintWorkspacesBuilder};
 pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
 pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
-pub(super) use walk::{Expect, Parsed};
+pub(super) use walk::{Expect, Matches, Parsed};
 
 macro_rules! commands {
     (@required) => { true };

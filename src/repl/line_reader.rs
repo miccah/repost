@@ -9,7 +9,7 @@ use rustyline_derive::{Helper, Highlighter, Hinter, Validator};
 use super::state::ReplState;
 use crate::db;
 use crate::error::Result;
-use crate::repl::parser::{self, ArgKey, Builder, Completion, Expect, OptKey};
+use crate::repl::parser::{self, ArgKey, CommandKind, Expect, Matches, OptKey};
 use std::collections::HashSet;
 use std::iter;
 use tokio::runtime::Handle;
@@ -108,15 +108,12 @@ impl Completer for CommandCompleter {
                 .map(SmartCompletion::default)
                 .map(Pair::from)
                 .collect(),
-            (Some(_), Some(_)) => {
-                let Ok((Some(builder), Some((prefix, completion)))) =
-                    parser::old_parse_completion(line)
-                else {
-                    return Ok((pos, vec![]));
-                };
+            (Some(kind), Some(cursor)) => {
+                let matches = parsed.matches;
                 return Ok(tokio::task::block_in_place(|| {
                     Handle::current().block_on(async {
-                        self.smart_complete(line, prefix, builder, completion).await
+                        self.smart_complete(line, prefix, kind, cursor, matches)
+                            .await
                     })
                 })
                 .unwrap_or_default());
@@ -147,20 +144,21 @@ impl CommandCompleter {
         &self,
         line: &str,
         prefix: &str,
-        builder: Builder,
-        completion: Completion,
+        kind: CommandKind,
+        cursor: Expect,
+        matches: Matches,
     ) -> Result<(usize, Vec<Pair>)> {
         let (delim, prefix) = match prefix.chars().next() {
             c @ Some('\'') | c @ Some('"') => (c, &prefix[1..]),
             _ => (None, prefix),
         };
-        let candidates: Vec<_> = match builder {
-            Builder::SetEnvironmentBuilder(_) => self.set_environment(completion).await,
-            Builder::SetWorkspaceBuilder(_) => self.set_workspace(completion).await,
-            Builder::CreateRequestBuilder(b) => self.create_request(prefix, b, completion).await,
-            Builder::CreateVariableBuilder(b) => self.create_variable(prefix, b, completion).await,
-            Builder::DeleteRequestsBuilder(b) => self.delete_requests(b).await,
-            Builder::DeleteVariablesBuilder(b) => self.delete_variables(b).await,
+        let candidates: Vec<_> = match kind {
+            CommandKind::SetEnvironment => self.set_environment(cursor).await,
+            CommandKind::SetWorkspace => self.set_workspace(cursor).await,
+            CommandKind::CreateRequest => self.create_request(prefix, cursor).await,
+            CommandKind::CreateVariable => self.create_variable(prefix, matches, cursor).await,
+            CommandKind::DeleteRequests => self.delete_requests(matches).await,
+            CommandKind::DeleteVariables => self.delete_variables(matches).await,
             _ => return Ok((line.len(), vec![])),
         }?
         .into_iter()
@@ -175,14 +173,9 @@ impl CommandCompleter {
         })
     }
 
-    async fn create_request(
-        &self,
-        prefix: &str,
-        _builder: parser::CreateRequestBuilder,
-        completion: Completion,
-    ) -> Result<Vec<SmartCompletion>> {
-        match completion {
-            Completion::Arg(ArgKey::Name) => {
+    async fn create_request(&self, prefix: &str, cursor: Expect) -> Result<Vec<SmartCompletion>> {
+        match cursor {
+            Expect::Arg(ArgKey::Name) => {
                 if let Some((prefix, _)) = prefix.split_once('-') {
                     let existing_requests: HashSet<_> = sqlx::query_scalar::<_, String>(
                         "SELECT name FROM requests WHERE name LIKE '%-%'",
@@ -209,16 +202,16 @@ impl CommandCompleter {
                     .collect())
                 }
             }
-            Completion::Arg(ArgKey::Url) => {
+            Expect::Arg(ArgKey::Url) => {
                 // TODO
                 Ok(vec![])
             }
-            Completion::Arg(_) => Ok(vec![]),
-            Completion::OptValue(OptKey::Header) => Ok(Self::COMMON_HEADERS
+            Expect::Arg(_) => Ok(vec![]),
+            Expect::OptValue(OptKey::Header) => Ok(Self::COMMON_HEADERS
                 .iter()
                 .map(SmartCompletion::header_key)
                 .collect()),
-            Completion::OptValue(OptKey::Method) => Ok(Self::COMMON_METHODS
+            Expect::OptValue(OptKey::Method) => Ok(Self::COMMON_METHODS
                 .iter()
                 .map(SmartCompletion::method)
                 .collect()),
@@ -229,11 +222,11 @@ impl CommandCompleter {
     async fn create_variable(
         &self,
         prefix: &str,
-        builder: parser::CreateVariableBuilder,
-        completion: Completion,
+        matches: Matches,
+        cursor: Expect,
     ) -> Result<Vec<SmartCompletion>> {
-        match completion {
-            Completion::Arg(ArgKey::Name) => {
+        match cursor {
+            Expect::Arg(ArgKey::Name) => {
                 // Name will probably come from request variables.
                 let requests = db::query_as_request!(
                     sqlx::query_as("SELECT * FROM requests")
@@ -244,17 +237,17 @@ impl CommandCompleter {
                 let variables: HashSet<_> = variables.iter().flat_map(|v| v.iter()).collect();
                 Ok(variables.iter().map(SmartCompletion::default).collect())
             }
-            Completion::Arg(_) => {
+            Expect::Arg(_) => {
                 // environment=value completion
-                // If ArgKey::Name is not the completion, builder.name has a value.
-                let Some(name) = builder.name else {
+                // If ArgKey::Name is not the completion, the name was given.
+                let Some(name) = matches.arg(ArgKey::Name) else {
                     return Ok(vec![]);
                 };
                 match prefix.split_once('=') {
                     None => {
                         // Environment part of the environment=value completion.
-                        let existing_envs: HashSet<_> = builder
-                            .env_vals
+                        let env_vals = matches.arg_values(ArgKey::EnvVal);
+                        let existing_envs: HashSet<_> = env_vals
                             .iter()
                             .filter_map(|ev| ev.split_once('=').map(|(e, _v)| e))
                             .collect();
@@ -290,15 +283,12 @@ impl CommandCompleter {
                     }
                 }
             }
-            _ => unreachable!(),
+            _ => Ok(vec![]),
         }
     }
 
-    async fn delete_requests(
-        &self,
-        builder: parser::DeleteRequestsBuilder,
-    ) -> Result<Vec<SmartCompletion>> {
-        let existing_names: HashSet<_> = builder.names.into_iter().collect();
+    async fn delete_requests(&self, matches: Matches) -> Result<Vec<SmartCompletion>> {
+        let existing_names: HashSet<_> = matches.arg_values(ArgKey::Name).into_iter().collect();
         Ok(sqlx::query_scalar::<_, String>("SELECT name FROM requests")
             .fetch_all(self.state.db.pool())
             .await?
@@ -308,12 +298,9 @@ impl CommandCompleter {
             .collect())
     }
 
-    async fn delete_variables(
-        &self,
-        builder: parser::DeleteVariablesBuilder,
-    ) -> Result<Vec<SmartCompletion>> {
+    async fn delete_variables(&self, matches: Matches) -> Result<Vec<SmartCompletion>> {
         // TODO: complete IDs
-        let existing_names: HashSet<_> = builder.name_or_ids.into_iter().collect();
+        let existing_names: HashSet<_> = matches.arg_values(ArgKey::Name).into_iter().collect();
         Ok(
             sqlx::query_scalar::<_, String>("SELECT DISTINCT name FROM variables")
                 .fetch_all(self.state.db.pool())
@@ -325,9 +312,9 @@ impl CommandCompleter {
         )
     }
 
-    async fn set_workspace(&self, completion: Completion) -> Result<Vec<SmartCompletion>> {
-        let candidates = match completion {
-            Completion::Arg(ArgKey::Name) => self.state.workspaces()?,
+    async fn set_workspace(&self, cursor: Expect) -> Result<Vec<SmartCompletion>> {
+        let candidates = match cursor {
+            Expect::Arg(ArgKey::Name) => self.state.workspaces()?,
             _ => return Ok(vec![]),
         };
         Ok(candidates
@@ -338,9 +325,9 @@ impl CommandCompleter {
             .collect())
     }
 
-    async fn set_environment(&self, completion: Completion) -> Result<Vec<SmartCompletion>> {
-        Ok(match completion {
-            Completion::Arg(ArgKey::Name) => {
+    async fn set_environment(&self, cursor: Expect) -> Result<Vec<SmartCompletion>> {
+        Ok(match cursor {
+            Expect::Arg(ArgKey::Name) => {
                 sqlx::query_scalar::<_, String>("SELECT DISTINCT env FROM variables")
                     .fetch_all(self.state.db.pool())
                     .await?
