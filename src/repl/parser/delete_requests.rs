@@ -3,12 +3,12 @@ use super::{ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct DeleteRequests {
+pub(crate) struct DeleteRequests {
     pub names: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct DeleteRequestsBuilder {
+pub(crate) struct DeleteRequestsBuilder {
     pub names: Vec<String>,
 }
 

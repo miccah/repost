@@ -2,12 +2,12 @@ use super::error::{ParseError, ParseErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct SetWorkspace {
+pub(crate) struct SetWorkspace {
     pub workspace: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct SetWorkspaceBuilder {
+pub(crate) struct SetWorkspaceBuilder {
     pub workspace: Option<String>,
 }
 

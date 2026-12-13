@@ -1,9 +1,9 @@
 use comfy_table::Table;
 use std::io;
 
-pub const TABLE_FORMAT: &str = "||--+-++|    ++++++";
+pub(super) const TABLE_FORMAT: &str = "||--+-++|    ++++++";
 
-pub trait DisplayTable {
+pub(crate) trait DisplayTable {
     const HEADER: &'static [&'static str];
 
     fn build(&self, table: &mut Table);

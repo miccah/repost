@@ -6,16 +6,16 @@ use crate::db::{
 use crate::error::Result;
 use reqwest::Method;
 
-pub struct Cmd<'db> {
+pub(crate) struct Cmd<'db> {
     db: &'db Db,
 }
 
 impl<'db> Cmd<'db> {
-    pub fn new(db: &'db Db) -> Self {
+    pub(crate) fn new(db: &'db Db) -> Self {
         Self { db }
     }
 
-    pub async fn create_request(&self, args: CreateRequestArgs) -> Result<()> {
+    pub(crate) async fn create_request(&self, args: CreateRequestArgs) -> Result<()> {
         let req = Request::new(args.name, args.method, args.url).headers(args.headers);
         let req = match args.body {
             Some(body) => req.body(body),
@@ -26,7 +26,7 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
+    pub(crate) async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
         for (env, val) in args.env_vals {
             let var = Variable::new(&args.name, env, val, args.is_secret, &args.source);
             var.save(self.db.pool()).await?;
@@ -34,7 +34,7 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub async fn delete_requests(&self, args: DeleteRequestsArgs) -> Result<()> {
+    pub(crate) async fn delete_requests(&self, args: DeleteRequestsArgs) -> Result<()> {
         for name in args.names {
             sqlx::query("DELETE FROM requests WHERE name = ?")
                 .bind(name)
@@ -44,7 +44,7 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub async fn delete_variables(&self, args: DeleteVariablesArgs) -> Result<()> {
+    pub(crate) async fn delete_variables(&self, args: DeleteVariablesArgs) -> Result<()> {
         // TODO: display deleted variables
         for name_or_id in args.name_or_ids.iter() {
             let vars: Vec<i32> =
@@ -70,7 +70,7 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub async fn get_requests(&self, _args: GetRequestsArgs) -> Result<Vec<Request>> {
+    pub(crate) async fn get_requests(&self, _args: GetRequestsArgs) -> Result<Vec<Request>> {
         let reqs = db::query_as_request!(
             sqlx::query_as("SELECT * FROM requests")
                 .fetch_all(self.db.pool())
@@ -79,7 +79,7 @@ impl<'db> Cmd<'db> {
         Ok(reqs)
     }
 
-    pub async fn get_variables(&self, _args: GetVariablesArgs) -> Result<Vec<Variable>> {
+    pub(crate) async fn get_variables(&self, _args: GetVariablesArgs) -> Result<Vec<Variable>> {
         let vars = db::query_as_variable!(
             sqlx::query_as("SELECT * FROM variables")
                 .fetch_all(self.db.pool())
@@ -88,7 +88,7 @@ impl<'db> Cmd<'db> {
         Ok(vars)
     }
 
-    pub async fn get_environments(&self, _args: GetEnvironmentsArgs) -> Result<Vec<String>> {
+    pub(crate) async fn get_environments(&self, _args: GetEnvironmentsArgs) -> Result<Vec<String>> {
         let envs: Vec<String> = sqlx::query_scalar("SELECT DISTINCT env FROM variables")
             .fetch_all(self.db.pool())
             .await?;
@@ -97,7 +97,7 @@ impl<'db> Cmd<'db> {
 }
 
 #[derive(Debug)]
-pub struct CreateRequestArgs {
+pub(crate) struct CreateRequestArgs {
     pub name: String,
     pub url: String,
     pub method: Method,
@@ -106,7 +106,7 @@ pub struct CreateRequestArgs {
 }
 
 #[derive(Debug)]
-pub struct CreateVariableArgs {
+pub(crate) struct CreateVariableArgs {
     pub name: String,
     pub env_vals: Vec<(String, String)>,
     pub is_secret: bool,
@@ -114,29 +114,29 @@ pub struct CreateVariableArgs {
 }
 
 #[derive(Debug)]
-pub struct GetRequestsArgs {
+pub(crate) struct GetRequestsArgs {
     #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
-pub struct GetVariablesArgs {
+pub(crate) struct GetVariablesArgs {
     #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
-pub struct GetEnvironmentsArgs {
+pub(crate) struct GetEnvironmentsArgs {
     #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
-pub struct DeleteVariablesArgs {
+pub(crate) struct DeleteVariablesArgs {
     pub name_or_ids: Vec<String>,
 }
 
 #[derive(Debug)]
-pub struct DeleteRequestsArgs {
+pub(crate) struct DeleteRequestsArgs {
     pub names: Vec<String>,
 }

@@ -2,12 +2,12 @@ use super::error::{ParseError, ParseErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct PrintWorkspaces {
+pub(crate) struct PrintWorkspaces {
     pub filters: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct PrintWorkspacesBuilder {
+pub(crate) struct PrintWorkspacesBuilder {
     pub filters: Vec<String>,
 }
 

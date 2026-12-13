@@ -1,5 +1,5 @@
-pub mod models;
-pub use models::DisplayTable;
+pub(crate) mod models;
+pub(crate) use models::DisplayTable;
 
 use std::path::Path;
 
@@ -15,7 +15,7 @@ use crate::error::Result;
 /// Db object for describing the current workspace and storing all
 /// data in. This struct uses a sqlite database to store objects to.
 #[derive(Clone)]
-pub struct Db {
+pub(crate) struct Db {
     /// Sqlite database path string
     path: String,
 
@@ -28,7 +28,7 @@ impl Db {
 
     /// Open new connection to `path` and create it if it does
     /// not exist.
-    pub async fn new<P>(path: P) -> Result<Self>
+    pub(crate) async fn new<P>(path: P) -> Result<Self>
     where
         P: Into<String>,
     {
@@ -42,22 +42,22 @@ impl Db {
     }
 
     /// Creates an in-memory database for experimentation.
-    pub async fn new_playground() -> Result<Self> {
+    pub(crate) async fn new_playground() -> Result<Self> {
         Self::new(Self::PLAYGROUND).await
     }
 
     /// Return a reference to the connection pool for executing sqlite
     /// statements.
-    pub fn pool(&self) -> &SqlitePool {
+    pub(crate) fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
     /// Return the name of the database.
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         Self::name_of(&self.path)
     }
 
-    pub fn name_of<S: AsRef<str> + ?Sized>(path: &S) -> &str {
+    pub(crate) fn name_of<S: AsRef<str> + ?Sized>(path: &S) -> &str {
         let path = path.as_ref();
         if path == Self::PLAYGROUND {
             return "playground";

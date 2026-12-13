@@ -4,14 +4,14 @@ use crate::cmd;
 use crate::error::Error;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct CreateVariable {
+pub(crate) struct CreateVariable {
     pub name: String,
     pub env_vals: Vec<String>,
     pub is_secret: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct CreateVariableBuilder {
+pub(crate) struct CreateVariableBuilder {
     pub name: Option<String>,
     pub env_vals: Vec<String>,
     pub is_secret: Option<bool>,

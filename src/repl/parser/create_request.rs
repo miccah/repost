@@ -5,7 +5,7 @@ use crate::error::Error;
 use reqwest::Method;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct CreateRequest {
+pub(crate) struct CreateRequest {
     pub name: String,
     pub url: String,
     pub method: Option<String>,
@@ -15,7 +15,7 @@ pub struct CreateRequest {
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct CreateRequestBuilder {
+pub(crate) struct CreateRequestBuilder {
     pub name: Option<String>,
     pub url: Option<String>,
     pub method: Option<String>,

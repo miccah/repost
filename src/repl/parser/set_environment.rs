@@ -2,12 +2,12 @@ use super::error::{ParseError, ParseErrorKind};
 use super::{ArgKey, CmdLineBuilder, OptKey};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct SetEnvironment {
+pub(crate) struct SetEnvironment {
     pub environment: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct SetEnvironmentBuilder {
+pub(crate) struct SetEnvironmentBuilder {
     pub environment: Option<String>,
 }
 

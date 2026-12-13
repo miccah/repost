@@ -21,21 +21,21 @@ use nom::{
 };
 use std::iter;
 
-pub use create_request::{CreateRequest, CreateRequestBuilder};
-pub use create_variable::{CreateVariable, CreateVariableBuilder};
-pub use delete_requests::{DeleteRequests, DeleteRequestsBuilder};
-pub use delete_variables::{DeleteVariables, DeleteVariablesBuilder};
-pub use print_environments::{PrintEnvironments, PrintEnvironmentsBuilder};
-pub use print_requests::{PrintRequests, PrintRequestsBuilder};
-pub use print_variables::{PrintVariables, PrintVariablesBuilder};
-pub use print_workspaces::{PrintWorkspaces, PrintWorkspacesBuilder};
-pub use set_environment::{SetEnvironment, SetEnvironmentBuilder};
-pub use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
+pub(super) use create_request::{CreateRequest, CreateRequestBuilder};
+pub(super) use create_variable::{CreateVariable, CreateVariableBuilder};
+pub(super) use delete_requests::{DeleteRequests, DeleteRequestsBuilder};
+pub(super) use delete_variables::{DeleteVariables, DeleteVariablesBuilder};
+pub(super) use print_environments::{PrintEnvironments, PrintEnvironmentsBuilder};
+pub(super) use print_requests::{PrintRequests, PrintRequestsBuilder};
+pub(super) use print_variables::{PrintVariables, PrintVariablesBuilder};
+pub(super) use print_workspaces::{PrintWorkspaces, PrintWorkspacesBuilder};
+pub(super) use set_environment::{SetEnvironment, SetEnvironmentBuilder};
+pub(super) use set_workspace::{SetWorkspace, SetWorkspaceBuilder};
 
 macro_rules! commands {
     ($($( ($( $word:ident )+) => ($kind:ident, $builder:ident) )+$(,)?)*) => {
         #[derive(Debug, PartialEq, Clone)]
-        pub enum Command {
+        pub(crate) enum Command {
             $($( $kind($kind), )*)*
             Help(Builder),
         }
@@ -82,12 +82,12 @@ macro_rules! commands {
 
         #[derive(Debug, PartialEq, Clone)]
         #[allow(clippy::enum_variant_names, reason = "builders go away in the parser refactor")]
-        pub enum Builder {
+        pub(crate) enum Builder {
             $($( $builder($builder), )*)*
         }
 
         impl Builder {
-            pub fn opts(&self) -> impl Iterator<Item = &OptKey> {
+            pub(crate) fn opts(&self) -> impl Iterator<Item = &OptKey> {
                 let opts = match self {
                     $($( Self::$builder(_) => $builder::OPTS, )*)*
                 };
@@ -96,13 +96,13 @@ macro_rules! commands {
                 };
                 opts.iter().chain(flags.iter()).chain(iter::once(&OptKey::Help))
             }
-            pub fn usage(&self) {
+            pub(crate) fn usage(&self) {
                 match self {
                     $($( Self::$builder(b) => b.usage(), )*)*
                 }
             }
         }
-        pub fn parse_command(input: &str) -> Result<Command, Error> {
+        pub(crate) fn parse_command(input: &str) -> Result<Command, Error> {
             let (rest, kind) = parse_command_kind(input, false).map_err(|_| Error::Parse("parse_command error"))?;
             Ok(match kind {
                 $($(
@@ -129,7 +129,7 @@ macro_rules! commands {
                 }
             })
         }
-        pub fn parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
+        pub(crate) fn parse_completion(input: &str) -> Result<(Option<Builder>, Option<(&str, Completion)>), Error> {
             let (rest, kind) = match parse_command_kind(input, true) {
                 Ok(ok) => ok,
                 Err(err) => return Ok((None, err)),
@@ -153,11 +153,11 @@ macro_rules! commands {
 macro_rules! command_keys {
     ($($( $key:ident => $lits:expr )+$(,)?)*) => {
         #[derive(Debug, PartialEq, Clone)]
-        pub enum CommandKey {
+        pub(crate) enum CommandKey {
             $($( $key, )*)*
         }
         impl CommandKey {
-            pub fn completions(&self) -> &'static [&'static str] {
+            pub(crate) fn completions(&self) -> &'static [&'static str] {
                 match self {
                     $($( CommandKey::$key => &$lits, )*)*
                 }
@@ -175,13 +175,13 @@ macro_rules! command_keys {
 macro_rules! opt_keys {
     ($($( $key:ident => $lits:expr )+$(,)?)*) => {
         #[derive(Debug, PartialEq, Copy, Clone)]
-        pub enum OptKey {
+        pub(crate) enum OptKey {
             Unknown,
             $($( $key, )*)*
         }
 
         impl OptKey {
-            pub fn completions(&self) -> &'static [&'static str] {
+            pub(crate) fn completions(&self) -> &'static [&'static str] {
                 match &self {
                     OptKey::Unknown => &[],
                     $($( OptKey::$key => &$lits, )*)*
@@ -321,7 +321,7 @@ opt_keys!(
 );
 
 #[derive(Debug, PartialEq, Clone)]
-pub enum ArgKey {
+pub(super) enum ArgKey {
     Unknown,
     Name,
     Url,
@@ -356,7 +356,7 @@ trait CmdLineBuilder: Default {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub enum Completion {
+pub(super) enum Completion {
     Arg(ArgKey),
     OptKey,
     OptValue(OptKey),

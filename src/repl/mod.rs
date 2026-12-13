@@ -21,7 +21,7 @@ pub struct Repl {
 }
 
 #[derive(Clone)]
-pub struct ReplState {
+pub(crate) struct ReplState {
     db: Db,
     conf: ReplConfig,
     env: Option<Environment>,

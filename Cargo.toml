@@ -23,3 +23,6 @@ comfy-table = "5"
 nom = "7"
 maplit = "1"
 colored = "2.0"
+
+[lints.rust]
+unreachable_pub = "warn"

@@ -14,13 +14,13 @@ use std::collections::HashSet;
 use std::iter;
 use tokio::runtime::Handle;
 
-pub struct LineReader {
+pub(super) struct LineReader {
     reader: Editor<CommandCompleter>,
     line: Option<String>,
 }
 
 impl LineReader {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         let config = Config::builder()
             .completion_type(CompletionType::List)
             .edit_mode(EditMode::Vi)
@@ -33,11 +33,11 @@ impl LineReader {
         }
     }
 
-    pub fn set_completer(&mut self, state: ReplState) {
+    pub(super) fn set_completer(&mut self, state: ReplState) {
         self.reader.set_helper(Some(CommandCompleter { state }));
     }
 
-    pub fn read_line(&mut self, input: &mut String, prompt: &str) -> Option<()> {
+    pub(super) fn read_line(&mut self, input: &mut String, prompt: &str) -> Option<()> {
         input.clear();
         let readline = match self.line.take() {
             Some(line) => self.reader.readline_with_initial(prompt, (&line, "")),
@@ -67,7 +67,7 @@ impl LineReader {
         }
     }
 
-    pub fn set_line(&mut self, line: String) {
+    pub(super) fn set_line(&mut self, line: String) {
         self.line = Some(line);
     }
 }

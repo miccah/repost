@@ -4,10 +4,10 @@ mod environment;
 mod request;
 mod variable;
 #[cfg_attr(not(test), expect(unused_imports))]
-pub use action::{Action, ActionKind, DbAction};
-pub use environment::Environment;
-pub use request::{DbRequest, Request};
-pub use variable::{DbVariable, Variable};
+pub(crate) use action::{Action, ActionKind, DbAction};
+pub(crate) use environment::Environment;
+pub(crate) use request::{DbRequest, Request};
+pub(crate) use variable::{DbVariable, Variable};
 
 mod format;
-pub use format::DisplayTable;
+pub(crate) use format::DisplayTable;

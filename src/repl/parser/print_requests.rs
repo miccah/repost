@@ -3,12 +3,12 @@ use super::{ArgKey, CmdLineBuilder, OptKey};
 use crate::cmd;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct PrintRequests {
+pub(crate) struct PrintRequests {
     pub filters: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
-pub struct PrintRequestsBuilder {
+pub(crate) struct PrintRequestsBuilder {
     pub filters: Vec<String>,
 }
 

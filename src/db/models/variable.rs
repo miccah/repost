@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 
 #[derive(Debug, FromRow, PartialEq)]
-pub struct DbVariable {
+pub(crate) struct DbVariable {
     pub id: i32,
     pub name: String,
     pub env: String,
@@ -32,7 +32,7 @@ impl From<Variable> for DbVariable {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Variable {
+pub(crate) struct Variable {
     pub id: Option<i32>,
     pub name: String,
     pub env: Environment,
@@ -43,7 +43,7 @@ pub struct Variable {
 }
 
 impl Variable {
-    pub fn new<N, E, V, S>(name: N, env: E, value: V, is_secret: bool, source: S) -> Self
+    pub(crate) fn new<N, E, V, S>(name: N, env: E, value: V, is_secret: bool, source: S) -> Self
     where
         N: Into<String>,
         E: Into<Environment>,
@@ -61,7 +61,7 @@ impl Variable {
         }
     }
 
-    pub async fn save(self, pool: &SqlitePool) -> Result<(), Error> {
+    pub(crate) async fn save(self, pool: &SqlitePool) -> Result<(), Error> {
         match self.id {
             Some(id) => self.update(id, pool).await?,
             None => self.create(pool).await?,
@@ -123,7 +123,7 @@ impl From<DbVariable> for Variable {
 /// Variables may not be nested, and variable names begin with an alphanumeric character and
 /// contains alphanumeric, and `-` characters.
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
-pub struct VarString {
+pub(crate) struct VarString {
     /// Source string containing variables
     source: String,
 
@@ -132,11 +132,11 @@ pub struct VarString {
 }
 
 impl VarString {
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         self.source.as_str()
     }
 
-    pub fn variables(&self) -> HashSet<&str> {
+    pub(crate) fn variables(&self) -> HashSet<&str> {
         let mut vars = HashSet::new();
         for var in &self.vars {
             vars.insert(var.as_str());

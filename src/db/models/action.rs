@@ -1,11 +1,10 @@
 use crate::error::Error;
-use serde_json;
 use sqlx::{FromRow, SqlitePool};
 use std::convert::TryFrom;
 
 #[derive(Debug, FromRow, PartialEq)]
 /// Database representation of an Action
-pub struct DbAction {
+pub(crate) struct DbAction {
     pub id: i32,
     pub name: String,
     pub kind: String,
@@ -13,20 +12,20 @@ pub struct DbAction {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Action {
+pub(crate) struct Action {
     pub id: Option<i32>,
     pub name: String,
     pub kind: ActionKind,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
-pub enum ActionKind {
+pub(crate) enum ActionKind {
     #[serde(rename = "response_into_variable")]
     ResponseIntoVariable(ResponseIntoVariable),
 }
 
 impl ActionKind {
-    pub fn header<R, H, V>(request: R, header: H, variable: V) -> Self
+    pub(crate) fn header<R, H, V>(request: R, header: H, variable: V) -> Self
     where
         R: Into<String>,
         H: Into<String>,
@@ -39,7 +38,7 @@ impl ActionKind {
         })
     }
 
-    pub fn json_path<R, P, V>(request: R, path: P, variable: V) -> Self
+    pub(crate) fn json_path<R, P, V>(request: R, path: P, variable: V) -> Self
     where
         R: Into<String>,
         P: Into<String>,
@@ -60,14 +59,14 @@ impl ActionKind {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
-pub struct ResponseIntoVariable {
+pub(crate) struct ResponseIntoVariable {
     request: String,
     variable: String,
     spec: ParseResponseSpec,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
-pub enum ParseResponseSpec {
+pub(super) enum ParseResponseSpec {
     #[serde(rename = "header")]
     Header(String),
     #[serde(rename = "json_path")]
@@ -76,7 +75,7 @@ pub enum ParseResponseSpec {
 
 impl Action {
     /// Create a new Action.
-    pub fn new<N, K>(name: N, kind: K) -> Self
+    pub(crate) fn new<N, K>(name: N, kind: K) -> Self
     where
         N: Into<String>,
         K: Into<ActionKind>,
@@ -89,7 +88,7 @@ impl Action {
     }
 
     /// Save the action to a sqlite database.
-    pub async fn save(self, pool: &SqlitePool) -> Result<(), Error> {
+    pub(crate) async fn save(self, pool: &SqlitePool) -> Result<(), Error> {
         match self.id {
             Some(id) => self.update(id, pool).await?,
             None => self.create(pool).await?,

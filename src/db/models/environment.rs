@@ -1,7 +1,7 @@
 use sqlx::FromRow;
 
 #[derive(Debug, PartialEq, Eq, FromRow, Clone)]
-pub struct Environment {
+pub(crate) struct Environment {
     pub name: String,
 }
 

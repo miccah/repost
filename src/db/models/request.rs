@@ -1,14 +1,13 @@
 use super::variable::VarString;
 use crate::error::Error;
 use reqwest::{Body, Method};
-use serde_json;
 use sqlx::{FromRow, SqlitePool};
 use std::collections::HashSet;
 use std::convert::{TryFrom, TryInto};
 
 #[derive(Debug, FromRow, PartialEq)]
 /// Database representation of a Request
-pub struct DbRequest {
+pub(crate) struct DbRequest {
     pub name: String,
     pub method: String,
     pub url: String,
@@ -34,7 +33,7 @@ impl From<Request> for DbRequest {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Request {
+pub(crate) struct Request {
     /// Name of the request
     pub name: String,
     /// HTTP method type
@@ -48,7 +47,7 @@ pub struct Request {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum RequestBody {
+pub(crate) enum RequestBody {
     /// A blob of bytes
     Blob(Vec<u8>),
     /// A body that contains a variable string
@@ -63,7 +62,7 @@ impl RequestBody {
         }
     }
 
-    pub fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match &self {
             RequestBody::Blob(_) => "raw",
             RequestBody::Payload(_) => "var",
@@ -73,7 +72,7 @@ impl RequestBody {
 
 impl Request {
     /// Create a new request object. Please note that method is case sensitive.
-    pub fn new<N, M, U>(name: N, method: M, url: U) -> Self
+    pub(crate) fn new<N, M, U>(name: N, method: M, url: U) -> Self
     where
         N: Into<String>,
         M: TryInto<Method>,
@@ -90,7 +89,7 @@ impl Request {
     }
 
     /// Add a single header key-value pair to the request.
-    pub fn header<K, V>(mut self, key: K, value: V) -> Self
+    pub(crate) fn header<K, V>(mut self, key: K, value: V) -> Self
     where
         K: Into<VarString>,
         V: Into<VarString>,
@@ -100,7 +99,7 @@ impl Request {
     }
 
     /// Add many header key-value pairs to the request.
-    pub fn headers<K, V>(mut self, headers: Vec<(K, V)>) -> Self
+    pub(crate) fn headers<K, V>(mut self, headers: Vec<(K, V)>) -> Self
     where
         K: Into<VarString>,
         V: Into<VarString>,
@@ -114,7 +113,7 @@ impl Request {
     /// Set the request body to exact data.
     /// This function is recommended if you don't intend to use variables in the request body.
     #[expect(dead_code, reason = "blob bodies are not exposed in the REPL yet")]
-    pub fn body_raw<B>(mut self, body: B) -> Self
+    pub(crate) fn body_raw<B>(mut self, body: B) -> Self
     where
         B: Into<Body>,
     {
@@ -127,7 +126,7 @@ impl Request {
 
     /// Set the request body to a variable string.
     /// Bodies set by this function will be subject to variable replacement.
-    pub fn body<B>(mut self, body: B) -> Self
+    pub(crate) fn body<B>(mut self, body: B) -> Self
     where
         B: Into<VarString>,
     {
@@ -136,7 +135,7 @@ impl Request {
     }
 
     /// Returns the unique set of input variables for this request.
-    pub fn input_variables(&self) -> HashSet<&str> {
+    pub(crate) fn input_variables(&self) -> HashSet<&str> {
         let set_union = |vars: HashSet<_>, vs| vars.union(&vs).copied().collect();
 
         let mut vars = HashSet::new();
@@ -152,7 +151,7 @@ impl Request {
     }
 
     /// Save the request to a sqlite database.
-    pub async fn save(self, pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    pub(crate) async fn save(self, pool: &SqlitePool) -> Result<(), sqlx::Error> {
         let db_req: DbRequest = self.into();
         // TODO: update on conflict
         sqlx::query(

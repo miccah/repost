@@ -1,6 +1,6 @@
 use crate::error::Error;
 
-pub type IResult<'a, O> = nom::IResult<&'a str, O, ParseError<&'a str>>;
+pub(super) type IResult<'a, O> = nom::IResult<&'a str, O, ParseError<&'a str>>;
 
 #[derive(Debug, PartialEq, Default)]
 pub struct ParseError<I> {
