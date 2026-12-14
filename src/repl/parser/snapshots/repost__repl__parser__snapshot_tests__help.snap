@@ -24,8 +24,8 @@ Create a named HTTP request
 
     Create a named request to run. Variables may be used in the form {variable}
     in the URL, headers, and body. If method is not provided, it will be
-    inferred from the name of the request, defaulting to GET. A request with the
-    same name is replaced.
+    inferred from the name of the request, or POST if it has a body, defaulting
+    to GET. A request with the same name is replaced.
 
 USAGE:
     create request [OPTIONS] <name> <url>

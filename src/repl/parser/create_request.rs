@@ -47,11 +47,21 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
                 .map(|(k, v)| (k.to_string(), v.trim_start().to_string()))
                 .ok_or_else(|| invalid("KEY: VALUE", h.clone(), None))
         };
-        let method_from_name = args
-            .name
-            .split_once('-')
-            .map(|(p, _)| str_to_method(p))
-            .unwrap_or(Method::GET);
+        let body = args.body.map(read_body).transpose()?;
+        // -m, then a verb in the name, then POST for a body, then GET.
+        let fallback = match body {
+            Some(_) => Method::POST,
+            None => Method::GET,
+        };
+        let method = args
+            .method
+            .and_then(|m| Method::from_bytes(m.as_bytes()).ok())
+            .or_else(|| {
+                args.name
+                    .split_once('-')
+                    .and_then(|(p, _)| str_to_method(p))
+            })
+            .unwrap_or(fallback);
         Ok(Self {
             name: args.name,
             url: args.url,
@@ -60,11 +70,8 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
                 .into_iter()
                 .map(header)
                 .collect::<Result<Vec<_>, _>>()?,
-            method: args
-                .method
-                .and_then(|m| Method::from_bytes(m.as_bytes()).ok())
-                .unwrap_or(method_from_name),
-            body: args.body.map(read_body).transpose()?,
+            method,
+            body,
         })
     }
 }
@@ -78,15 +85,17 @@ fn read_body(data: String) -> Result<String, Error> {
     }
 }
 
-fn str_to_method(s: &str) -> Method {
-    match s.to_ascii_lowercase().as_str() {
+/// The method a name prefix like `get` or `update` stands for.
+fn str_to_method(s: &str) -> Option<Method> {
+    Some(match s.to_ascii_lowercase().as_str() {
+        "get" => Method::GET,
         "post" | "create" => Method::POST,
         "delete" => Method::DELETE,
         "put" | "replace" => Method::PUT,
         "patch" | "update" => Method::PATCH,
         "head" => Method::HEAD,
-        _ => Method::GET,
-    }
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -101,6 +110,28 @@ mod test {
             panic!("{line:?} is not create request");
         };
         CreateRequestArgs::try_from(args).map(|a| a.body)
+    }
+
+    #[test]
+    fn method_precedence() {
+        let method = |line: &str| {
+            let Ok(Command::CreateRequest(args)) = parse_command(line) else {
+                panic!("{line:?} is not create request");
+            };
+            CreateRequestArgs::try_from(args).expect("args").method
+        };
+        let cases = [
+            ("c req -m PUT -d x post-user url", "PUT"),
+            ("c req -d x put-user url", "PUT"),
+            ("c req -d x get-user url", "GET"),
+            ("c req -d x user url", "POST"),
+            ("c req -d x nope-user url", "POST"),
+            ("c req user url", "GET"),
+            ("c req update-user url", "PATCH"),
+        ];
+        for (line, want) in cases {
+            assert_eq!(method(line), want, "{line:?}");
+        }
     }
 
     #[test]
