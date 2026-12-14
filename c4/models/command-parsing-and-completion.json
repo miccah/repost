@@ -113,9 +113,8 @@
    "name": "Command builders",
    "tech": "TryFrom<Matches> / From<Matches>",
    "blurb": "Check required args and value shapes, build each command struct.",
-   "gap": true,
-   "desc": "One file per command. <code>CreateRequest</code> needs <code>&lt;name&gt; &lt;url&gt;</code> and <code>KEY: VALUE</code> headers; <code>CreateVariable</code> needs a name and at least one <code>ENV=VALUE</code>. Errors here carry no span; <code>locate</code> finds one by searching the input for the word.",
-   "refs": ["src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest", "src/repl/parser/create_variable.rs#impl TryFrom<Matches> for CreateVariable", "src/repl/parser/mod.rs#fn locate("]
+   "desc": "One file per command. <code>CreateRequest</code> needs <code>&lt;name&gt; &lt;url&gt;</code> and <code>KEY: VALUE</code> headers; <code>CreateVariable</code> needs a name and at least one <code>ENV=VALUE</code>. A bad value takes its span from <code>Matches::arg_span</code> / <code>opt_span</code>; a missing arg gets the end of the line from <code>locate</code>.",
+   "refs": ["src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest", "src/repl/parser/create_variable.rs#impl TryFrom<Matches> for CreateVariable", "src/repl/parser/mod.rs#fn invalid(", "src/repl/parser/mod.rs#fn locate("]
   },
   "k_help": {
    "kind": "component",
@@ -154,7 +153,7 @@
    "name": "Matches",
    "tech": "walk.rs",
    "blurb": "What the line gave each part of the command.",
-   "rows": ["args: Vec<(ArgKey, String)>", "opts: Vec<(OptKey, String)> (repeats kept)", "flags: Vec<OptKey>"],
+   "rows": ["args: Vec<(ArgKey, String)>", "opts: Vec<(OptKey, String)> (repeats kept)", "flags: Vec<OptKey>", "arg_spans / opt_spans: where each value was typed"],
    "refs": ["src/repl/parser/walk.rs#pub(crate) struct Matches"]
   },
   "t_expect": {
@@ -526,7 +525,7 @@
   {
    "id": "f-check-error",
    "title": "Line walks cleanly but a value is wrong",
-   "caption": "c var dev dev: the walk is happy, the builder is not.",
+   "caption": "c var dev a=1 dev: the walk is happy, the builder is not.",
    "participants": [
     {"key": "user", "element": "user"},
     {"key": "exec", "element": "k_execute"},
@@ -535,15 +534,14 @@
     {"key": "build", "element": "k_builders"}
    ],
    "steps": [
-    {"from": "user", "to": "exec", "label": "c var dev dev"},
+    {"from": "user", "to": "exec", "label": "c var dev a=1 dev"},
     {"from": "exec", "to": "pc", "label": "parse_command"},
     {"from": "pc", "to": "walk", "label": "walk::parse"},
-    {"from": "walk", "to": "pc", "label": "Name=dev, EnvVal=dev, no errors", "reply": true},
+    {"from": "walk", "to": "pc", "label": "Name=dev, EnvVal=a=1, EnvVal=dev (with spans), no errors", "reply": true},
     {"from": "pc", "to": "build", "label": "CreateVariable::try_from"},
-    {"from": "build", "to": "pc", "label": "InvalidValue(ENV=VALUE, \"dev\"), no span", "reply": true},
-    {"from": "pc", "to": "pc", "label": "locate: input.find(\"dev\")", "detail": "Finds the first dev, which is the name, not the bad value. A missing arg (empty word) points at the end of the line."},
+    {"from": "build", "to": "pc", "label": "InvalidValue(ENV=VALUE, \"dev\") at arg_span(EnvVal, 1)", "reply": true, "detail": "A missing arg has no word or span; locate points it at the end of the line."},
     {"from": "pc", "to": "exec", "label": "Err with span", "reply": true},
-    {"from": "exec", "to": "user", "label": "caret under the first dev", "reply": true}
+    {"from": "exec", "to": "user", "label": "caret under the second dev", "reply": true}
    ]
   },
   {
@@ -622,13 +620,6 @@
   }
  ],
  "findings": [
-  {
-   "kind": "gap",
-   "title": "Builder errors point at the first occurrence of the word",
-   "detail": "Errors from TryFrom<Matches> have no span; locate() uses input.find(word). For c var dev dev the caret lands under the name, not the bad ENV=VALUE. The walker already knew each arg's span but Matches drops it.",
-   "element": "k_builders",
-   "view": "components"
-  },
   {
    "kind": "note",
    "title": "Help refill strips only a trailing --help or -h, on purpose",

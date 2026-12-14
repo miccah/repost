@@ -18,6 +18,7 @@ mod walk;
 
 use crate::error::{Error, ParseError, ParseErrorKind};
 use spec::{ArgSpec, CommandSpec};
+use std::ops::Range;
 
 pub(super) use create_request::CreateRequest;
 pub(super) use create_variable::CreateVariable;
@@ -356,20 +357,22 @@ fn missing(arg: ArgKey) -> Error {
     ParseError::new(ParseErrorKind::MissingArg(arg.label()), "").into()
 }
 
-/// A value parsed but doesn't have the `expected` shape.
-fn invalid(expected: &'static str, word: String) -> Error {
-    ParseError::new(ParseErrorKind::InvalidValue(expected), word).into()
+/// A value parsed but doesn't have the `expected` shape. `span` is where
+/// it was typed, from `Matches`.
+fn invalid(expected: &'static str, word: String, span: Option<Range<usize>>) -> Error {
+    ParseError {
+        span,
+        ..ParseError::new(ParseErrorKind::InvalidValue(expected), word)
+    }
+    .into()
 }
 
-/// Fill in a span for an error from a check that ran after parsing.
+/// Point an error with no word, like a missing argument, at the end of
+/// the line.
 fn locate(err: Error, input: &str) -> Error {
     match err {
-        Error::Parse(err) if err.span.is_none() => {
-            let span = match err.word.as_str() {
-                "" => Some(input.len()..input.len()),
-                word => input.find(word).map(|i| i..i + word.len()),
-            };
-            Error::Parse(ParseError { span, ..err })
+        Error::Parse(err) if err.span.is_none() && err.word.is_empty() => {
+            Error::Parse(err.at(input.len()..input.len()))
         }
         err => err,
     }
@@ -415,6 +418,22 @@ mod test {
             assert_eq!(err.to_string(), message, "{input:?}");
             let span = err.span.unwrap_or_else(|| panic!("{input:?} has no span"));
             assert_eq!(&input[span], pointed, "{input:?}");
+        }
+    }
+
+    /// An invalid value points at where it was typed, not at an earlier
+    /// word with the same text.
+    #[test]
+    fn invalid_value_points_at_its_own_word() {
+        let cases = [
+            ("c var dev a=1 dev", 14..17),
+            ("c req -H a:b --header=nope nope url", 22..26),
+        ];
+        for (input, span) in cases {
+            let Err(Error::Parse(err)) = parse_command(input) else {
+                panic!("{input:?} should fail to parse");
+            };
+            assert_eq!(err.span, Some(span), "{input:?}");
         }
     }
 }

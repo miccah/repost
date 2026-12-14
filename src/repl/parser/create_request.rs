@@ -24,8 +24,9 @@ impl TryFrom<Matches> for CreateRequest {
             .arg(ArgKey::Url)
             .ok_or_else(|| missing(ArgKey::Url))?;
         let headers = matches.opt_values(OptKey::Header);
-        if let Some(bad) = headers.iter().find(|h| !h.contains(':')) {
-            return Err(invalid("KEY: VALUE", bad.clone()));
+        if let Some(i) = headers.iter().position(|h| !h.contains(':')) {
+            let span = matches.opt_span(OptKey::Header, i);
+            return Err(invalid("KEY: VALUE", headers[i].clone(), span));
         }
         Ok(CreateRequest {
             name,
@@ -43,7 +44,7 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
         let header = |h: String| {
             h.split_once(':')
                 .map(|(k, v)| (k.to_string(), v.trim_start().to_string()))
-                .ok_or_else(|| invalid("KEY: VALUE", h.clone()))
+                .ok_or_else(|| invalid("KEY: VALUE", h.clone(), None))
         };
         let method_from_name = args
             .name

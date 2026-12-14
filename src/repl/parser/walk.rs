@@ -7,10 +7,11 @@ use super::spec::{self, CommandSpec};
 use super::{ArgKey, CommandKind, OptKey};
 use crate::error::{ParseError, ParseErrorKind};
 use std::borrow::Cow;
+use std::fmt;
 use std::ops::Range;
 
 /// What the line gave each part of the command.
-#[derive(Debug, Default, PartialEq, Clone)]
+#[derive(Default, PartialEq, Clone)]
 pub(crate) struct Matches {
     /// Positional arguments in order, with the key each one filled.
     pub(crate) args: Vec<(ArgKey, String)>,
@@ -18,9 +19,44 @@ pub(crate) struct Matches {
     pub(crate) opts: Vec<(OptKey, String)>,
     /// Flags, in order.
     pub(crate) flags: Vec<OptKey>,
+    /// Where each of `args` was typed.
+    arg_spans: Vec<Range<usize>>,
+    /// Where each of `opts`' values was typed.
+    opt_spans: Vec<Range<usize>>,
+}
+
+/// Spans are left out: they're noise in snapshots and test failures.
+impl fmt::Debug for Matches {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Matches")
+            .field("args", &self.args)
+            .field("opts", &self.opts)
+            .field("flags", &self.flags)
+            .finish()
+    }
 }
 
 impl Matches {
+    fn push_arg(&mut self, key: ArgKey, value: impl Into<String>, span: Range<usize>) {
+        self.args.push((key, value.into()));
+        self.arg_spans.push(span);
+    }
+
+    fn push_opt(&mut self, key: OptKey, value: impl Into<String>, span: Range<usize>) {
+        self.opts.push((key, value.into()));
+        self.opt_spans.push(span);
+    }
+
+    /// Where the `n`th value for positional `key` was typed.
+    pub(crate) fn arg_span(&self, key: ArgKey, n: usize) -> Option<Range<usize>> {
+        nth_span(&self.args, &self.arg_spans, key, n)
+    }
+
+    /// Where the `n`th value for option `key` was typed.
+    pub(crate) fn opt_span(&self, key: OptKey, n: usize) -> Option<Range<usize>> {
+        nth_span(&self.opts, &self.opt_spans, key, n)
+    }
+
     /// The first value given for positional `key`.
     pub(crate) fn arg(&self, key: ArgKey) -> Option<String> {
         self.arg_values(key).into_iter().next()
@@ -53,6 +89,20 @@ fn values<K: PartialEq>(pairs: &[(K, String)], key: K) -> Vec<String> {
         .filter(|(k, _)| *k == key)
         .map(|(_, v)| v.clone())
         .collect()
+}
+
+fn nth_span<K: PartialEq>(
+    pairs: &[(K, String)],
+    spans: &[Range<usize>],
+    key: K,
+    n: usize,
+) -> Option<Range<usize>> {
+    pairs
+        .iter()
+        .zip(spans)
+        .filter(|((k, _), _)| *k == key)
+        .nth(n)
+        .map(|(_, span)| span.clone())
 }
 
 /// What could go at the end of the line.
@@ -195,7 +245,9 @@ impl Walk {
         if let Some(pending) = self.pending.take() {
             if !is_opt {
                 let opt = pending.0;
-                parsed.matches.opts.push((opt, token.value.to_string()));
+                parsed
+                    .matches
+                    .push_opt(opt, token.value.as_ref(), token.span.clone());
                 return Role::OptValue(opt);
             }
             // Values can't look like options unless given with `=`.
@@ -213,7 +265,9 @@ impl Walk {
             let err = ParseError::new(ParseErrorKind::ExtraArg, token.raw);
             parsed.errors.push(err.at(token.span.clone()));
         } else {
-            parsed.matches.args.push((key, token.value.to_string()));
+            parsed
+                .matches
+                .push_arg(key, token.value.as_ref(), token.span.clone());
         }
         Role::Arg(key)
     }
@@ -232,7 +286,7 @@ impl Walk {
         if let Some(opt) = find_opt(self.spec.opts, name) {
             return match value {
                 Some(value) => {
-                    parsed.matches.opts.push((opt, value.to_string()));
+                    parsed.matches.push_opt(opt, value, value_span.clone());
                     Role::OptValue(opt)
                 }
                 None => {

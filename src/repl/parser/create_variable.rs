@@ -20,8 +20,9 @@ impl TryFrom<Matches> for CreateVariable {
         if env_vals.is_empty() {
             return Err(missing(ArgKey::EnvVal));
         }
-        if let Some(bad) = env_vals.iter().find(|ev| !ev.contains('=')) {
-            return Err(invalid("ENV=VALUE", bad.clone()));
+        if let Some(i) = env_vals.iter().position(|ev| !ev.contains('=')) {
+            let span = matches.arg_span(ArgKey::EnvVal, i);
+            return Err(invalid("ENV=VALUE", env_vals[i].clone(), span));
         }
         Ok(CreateVariable {
             name,
@@ -37,7 +38,7 @@ impl TryFrom<CreateVariable> for cmd::CreateVariableArgs {
         let env_val = |h: String| {
             h.split_once('=')
                 .map(|(k, v)| (k.to_string(), v.to_string()))
-                .ok_or_else(|| invalid("ENV=VALUE", h.clone()))
+                .ok_or_else(|| invalid("ENV=VALUE", h.clone(), None))
         };
         Ok(Self {
             name: args.name,
