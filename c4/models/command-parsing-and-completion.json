@@ -1,0 +1,675 @@
+{
+ "schema": 1,
+ "feature": {
+  "name": "Command parsing and completion",
+  "slug": "command-parsing-and-completion",
+  "summary": "One never-failing walk over a REPL line, driven by data-only command specs, feeds both command execution (which reports its first error with a caret) and Tab completion (which reads its cursor and queries the workspace for candidates).",
+  "state": "Rewrite in progress on refactor/rewrite: the nom parser and builders are gone, the spec walker is the only parser.",
+  "repo": "miccah/repost",
+  "built_from": "c58af37"
+ },
+ "elements": {
+  "user": {
+   "kind": "person",
+   "name": "Developer",
+   "tech": "Person",
+   "blurb": "Types command lines at the repost prompt and presses Tab.",
+   "desc": "Defines requests and variables and switches workspaces and environments by typing commands like <code>c req -H 'Accept: x' get-user http://…</code>. Presses Tab for command words, option names, header names, methods, and names stored in the workspace."
+  },
+  "system": {
+   "kind": "system",
+   "name": "repost",
+   "tech": "Rust CLI",
+   "drill": "containers",
+   "blurb": "Parses each REPL line into a command, or into Tab completions.",
+   "desc": "An interpreter for named HTTP requests. This feature is its command line: how a typed line becomes a <code>Command</code> to run, a caret under the mistake, a help page, or a list of completions.",
+   "refs": ["src/lib.rs#pub use repl::{Repl, ReplConfig}"]
+  },
+  "c_repl": {
+   "kind": "container",
+   "name": "repost REPL",
+   "tech": "Rust binary, rustyline, tokio",
+   "drill": "components",
+   "blurb": "Reads lines, walks them against the command specs, runs or completes them.",
+   "desc": "A single process. <code>main</code> loops on <code>Repl::get_input</code> and <code>Repl::execute</code>. rustyline calls back into the completer on Tab. Parsing is pure and synchronous; completion and execution touch the workspace database.",
+   "refs": ["src/main.rs#async fn main", "src/repl/mod.rs#pub struct Repl"]
+  },
+  "c_db": {
+   "kind": "db",
+   "name": "Workspace database",
+   "tech": "SQLite via sqlx (<ws>.db or in-memory playground)",
+   "blurb": "Requests and variables; completion reads names, envs and values.",
+   "desc": "One SQLite file per workspace in the data directory, or the in-memory <code>playground</code>. Smart completion reads <code>requests.name</code>, <code>variables.name/env/value</code>. Execution writes through <code>Cmd</code>.",
+   "refs": ["src/db/mod.rs#pub(crate) struct Db", "src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables"]
+  },
+
+  "k_reader": {
+   "kind": "component",
+   "name": "LineReader",
+   "tech": "rustyline Editor, vi mode",
+   "blurb": "Reads a line, keeps history, can pre-fill the next prompt.",
+   "desc": "Wraps <code>rustyline::Editor</code> with <code>CompletionType::List</code>. <code>set_line</code> stores a line that <code>read_line</code> uses as the next prompt's initial text (used after <code>--help</code>). History is not saved yet (a code comment marks it).",
+   "refs": ["src/repl/line_reader.rs#pub(super) struct LineReader", "src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/mod.rs#pub fn get_input"]
+  },
+  "k_execute": {
+   "kind": "component",
+   "name": "Repl::execute",
+   "tech": "async fn",
+   "blurb": "Parses the line, dispatches the command, draws a caret on parse errors.",
+   "desc": "<code>run</code> calls <code>parse_command</code>, converts the parsed struct into <code>cmd::*Args</code> and calls <code>Cmd</code> or <code>ReplState</code>. On <code>Error::Parse</code> with a span, <code>execute</code> prints <code>caret()</code> under the word, shifted by the prompt's visible width. <code>main</code> prints the message itself.",
+   "refs": ["src/repl/mod.rs#pub async fn execute", "src/repl/mod.rs#async fn run(", "src/repl/mod.rs#fn caret("]
+  },
+  "k_completer": {
+   "kind": "component",
+   "name": "CommandCompleter",
+   "tech": "rustyline Completer",
+   "blurb": "On Tab, walks the line up to the cursor and turns the cursor into candidates.",
+   "desc": "Calls <code>parse_completion(&line[..pos])</code>. Completes the unquoted value of the cursor word and puts back a quote the user opened. <code>Expect::Command</code> → aliases; <code>Expect::OptKey</code> → <code>kind.options()</code>; anything else → smart completers. Ignores the walk's errors.",
+   "refs": ["src/repl/line_reader.rs#impl Completer for CommandCompleter", "src/repl/line_reader.rs#fn complete("]
+  },
+  "k_smart": {
+   "kind": "component",
+   "name": "Smart completers",
+   "tech": "async, sqlx, block_in_place",
+   "blurb": "Per-command candidates from the workspace and built-in header/method lists.",
+   "gap": true,
+   "desc": "<code>smart_complete</code> dispatches on <code>CommandKind</code> and reads <code>Matches</code> to skip names already typed. <ul><li>create request: <code>verb-</code> prefixes, or <code>{prefix}-{name}</code> combos missing from <code>requests</code>; common headers and methods for <code>-H</code>/<code>-m</code></li><li>create variable: names used in requests; <code>env=</code> for envs that lack this variable</li><li>delete / set: names, envs, workspaces</li></ul>Runs on the tokio runtime via <code>block_in_place</code>; any error becomes no candidates.",
+   "refs": ["src/repl/line_reader.rs#async fn smart_complete", "src/repl/line_reader.rs#async fn create_variable", "src/repl/line_reader.rs#struct SmartCompletion", "src/repl/line_reader.rs#impl From<SmartCompletion> for Pair"]
+  },
+  "k_parse_command": {
+   "kind": "component",
+   "name": "parse_command",
+   "tech": "fn, generated by commands! macro",
+   "blurb": "Walks the line, reports its first error, builds the Command.",
+   "desc": "<code>--help</code> on a named command wins over every error and returns <code>Help(Some(kind))</code>. Otherwise the first walk error is returned. A line with no command words gives <code>UnknownCommand</code>. Then <code>TryFrom&lt;Matches&gt;</code> builds the command; its errors get a span from <code>locate</code>.",
+   "refs": ["src/repl/parser/mod.rs#pub(crate) fn parse_command", "src/repl/parser/mod.rs#pub(crate) fn parse_completion"]
+  },
+  "k_walk": {
+   "kind": "component",
+   "name": "Walker",
+   "tech": "walk::parse, Walk",
+   "blurb": "Never fails: records errors, fills Matches, computes the cursor.",
+   "desc": "Matches command words against <code>COMMANDS</code>, then classifies each later word as arg, option, option value or <code>--</code>. Every problem becomes a <code>ParseError</code> with a span and the walk continues, so completion still gets a cursor after an earlier mistake.",
+   "refs": ["src/repl/parser/walk.rs#pub(super) fn parse(", "src/repl/parser/walk.rs#struct Walk {", "src/repl/parser/walk.rs#fn command_words("]
+  },
+  "k_lex": {
+   "kind": "component",
+   "name": "Lexer",
+   "tech": "lex::lex",
+   "blurb": "Splits a line into shell-like words with spans; knows no commands.",
+   "desc": "Quotes, backslash escapes, glued parts (<code>a'b c'</code> → <code>ab c</code>). Unterminated quotes run to end of line and set <code>unterminated</code>. <code>closed</code> is false for the word the cursor is on.",
+   "refs": ["src/repl/parser/lex.rs#pub(super) fn lex("]
+  },
+  "k_specs": {
+   "kind": "component",
+   "name": "Command specs",
+   "tech": "COMMANDS const, commands!/opt_keys! macros",
+   "blurb": "Every command as data: words with aliases, args, options, flags, rest.",
+   "desc": "The <code>commands!</code> macro generates <code>Command</code>, <code>CommandKind</code>, <code>COMMANDS</code> and <code>parse_command</code> from one table. <code>spec::find</code> and <code>spec::next_words</code> match typed words against aliases. Adding a command is one spec entry plus a <code>TryFrom&lt;Matches&gt;</code>.",
+   "refs": ["src/repl/parser/mod.rs#const COMMANDS", "src/repl/parser/spec.rs#pub(super) struct CommandSpec", "src/repl/parser/spec.rs#pub(super) fn next_words", "src/repl/parser/spec.rs#pub(super) fn find("]
+  },
+  "k_builders": {
+   "kind": "component",
+   "name": "Command builders",
+   "tech": "TryFrom<Matches> / From<Matches>",
+   "blurb": "Check required args and value shapes, build each command struct.",
+   "gap": true,
+   "desc": "One file per command. <code>CreateRequest</code> needs <code>&lt;name&gt; &lt;url&gt;</code> and <code>KEY: VALUE</code> headers; <code>CreateVariable</code> needs a name and at least one <code>ENV=VALUE</code>. Errors here carry no span; <code>locate</code> finds one by searching the input for the word.",
+   "refs": ["src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest", "src/repl/parser/create_variable.rs#impl TryFrom<Matches> for CreateVariable", "src/repl/parser/mod.rs#fn locate("]
+  },
+  "k_help": {
+   "kind": "component",
+   "name": "Help generator",
+   "tech": "CommandSpec::usage, command_list",
+   "blurb": "Builds the command list and each command's help from the specs.",
+   "refs": ["src/repl/parser/mod.rs#pub(crate) fn help(", "src/repl/parser/spec.rs#pub(super) fn usage", "src/repl/parser/spec.rs#pub(super) fn command_list"]
+  },
+  "k_state": {
+   "kind": "component",
+   "name": "ReplState",
+   "tech": "struct, cloned into the completer",
+   "blurb": "Current workspace Db and environment, shared by execution and completion.",
+   "desc": "Execution mutates it (<code>set_workspace</code>, <code>set_environment</code>). The completer gets a fresh clone before every prompt.",
+   "refs": ["src/repl/state.rs#pub(super) struct ReplState"]
+  },
+  "k_cmd": {
+   "kind": "component",
+   "name": "Cmd",
+   "tech": "struct over &Db",
+   "blurb": "Runs the parsed command against the workspace database.",
+   "gap": true,
+   "refs": ["src/cmd/mod.rs#pub(crate) struct Cmd", "src/cmd/mod.rs#pub(crate) async fn get_requests"]
+  },
+
+  "t_token": {
+   "kind": "table",
+   "name": "Token",
+   "tech": "lex.rs",
+   "blurb": "One word of the line.",
+   "rows": ["raw: &str (as typed)", "value: Cow<str> (unquoted)", "span: Range<usize>", "closed: bool (whitespace after)", "unterminated: bool"],
+   "refs": ["src/repl/parser/lex.rs#pub(crate) struct Token"]
+  },
+  "t_matches": {
+   "kind": "table",
+   "name": "Matches",
+   "tech": "walk.rs",
+   "blurb": "What the line gave each part of the command.",
+   "rows": ["args: Vec<(ArgKey, String)>", "opts: Vec<(OptKey, String)> (repeats kept)", "flags: Vec<OptKey>"],
+   "refs": ["src/repl/parser/walk.rs#pub(crate) struct Matches"]
+  },
+  "t_expect": {
+   "kind": "table",
+   "name": "Expect",
+   "tech": "walk.rs enum",
+   "blurb": "What could go at the end of the line.",
+   "rows": ["Command(aliases per next word)", "Arg(ArgKey) (Unknown when none fit)", "OptKey", "OptValue(OptKey)"],
+   "refs": ["src/repl/parser/walk.rs#pub(crate) enum Expect"]
+  },
+  "t_error": {
+   "kind": "table",
+   "name": "ParseError",
+   "tech": "error.rs",
+   "blurb": "A problem pointing at the word that caused it.",
+   "rows": ["kind: UnknownCommand | UnknownOpt | MissingValue | ExtraArg | MissingArg | UnterminatedQuote | InvalidValue", "word: String (empty when missing)", "span: Option<Range<usize>>"],
+   "refs": ["src/error.rs#pub struct ParseError", "src/error.rs#pub(crate) enum ParseErrorKind"]
+  },
+  "t_spec": {
+   "kind": "table",
+   "name": "CommandSpec",
+   "tech": "spec.rs",
+   "blurb": "The shape of one command.",
+   "rows": ["kind: CommandKind", "words: aliases per word", "args: [ArgSpec]", "opts / flags: [OptKey]", "rest: Option<ArgSpec>", "help / long_help"],
+   "refs": ["src/repl/parser/spec.rs#pub(super) struct CommandSpec"]
+  },
+  "t_parsed": {
+   "kind": "table",
+   "name": "Parsed",
+   "tech": "walk.rs",
+   "blurb": "Everything the walk learned about a line.",
+   "rows": ["kind: Option<CommandKind>", "matches: Matches", "errors: Vec<ParseError> (in order)", "cursor: Option<Expect>", "cursor_token: Option<Token>"],
+   "refs": ["src/repl/parser/walk.rs#pub(crate) struct Parsed"]
+  },
+  "t_requests": {
+   "kind": "table",
+   "name": "requests",
+   "tech": "SQLite",
+   "blurb": "Read for request-name completion.",
+   "rows": ["name TEXT PK", "method, url, headers, body"],
+   "refs": ["src/db/mod.rs#CREATE TABLE IF NOT EXISTS requests"]
+  },
+  "t_variables": {
+   "kind": "table",
+   "name": "variables",
+   "tech": "SQLite",
+   "blurb": "Read for variable, environment and value completion.",
+   "rows": ["id INTEGER PK", "name TEXT", "env TEXT", "value TEXT", "is_secret, source"],
+   "refs": ["src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables"]
+  },
+
+  "w_start": {
+   "kind": "start",
+   "name": "Line",
+   "blurb": "lex(line) → tokens",
+   "refs": ["src/repl/parser/walk.rs#let tokens = lex(input);"]
+  },
+  "w_cmdwords": {
+   "kind": "state",
+   "name": "Matching command words",
+   "blurb": "Each word must be an alias in next_words(typed so far).",
+   "refs": ["src/repl/parser/walk.rs#fn command_words("]
+  },
+  "w_whole": {
+   "kind": "decision",
+   "name": "Names a whole command?",
+   "blurb": "spec::find(typed)",
+   "refs": ["src/repl/parser/walk.rs#if let Some(spec) = spec::find(&typed)"]
+  },
+  "w_unknown": {
+   "kind": "result",
+   "name": "Unknown command",
+   "blurb": "UnknownCommand error with the valid words; kind = None.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#ParseErrorKind::UnknownCommand(names), word"]
+  },
+  "w_free": {
+   "kind": "state",
+   "name": "Arg or option",
+   "blurb": "Plain word → next arg (or ExtraArg); -f flag; --o=v value; unknown → UnknownOpt.",
+   "desc": "<code>Walk::role</code> with no pending option. A plain word fills <code>peek_arg()</code> (args, then <code>rest</code>) or records <code>ExtraArg</code>. A flag given <code>=value</code> records <code>ExtraArg</code> for the value. All of these stay in this state.",
+   "refs": ["src/repl/parser/walk.rs#fn role(", "src/repl/parser/walk.rs#fn option("]
+  },
+  "w_pending": {
+   "kind": "state",
+   "name": "Waiting for option value",
+   "blurb": "An option like -H was given without =.",
+   "refs": ["src/repl/parser/walk.rs#self.pending = Some((opt, raw_name.to_string(), name_span));"]
+  },
+  "w_dd": {
+   "kind": "state",
+   "name": "After --",
+   "blurb": "Every later word is positional, even if it starts with -.",
+   "refs": ["src/repl/parser/walk.rs#self.double_dash = true;"]
+  },
+  "w_done": {
+   "kind": "result",
+   "name": "Parsed",
+   "blurb": "kind, Matches, all errors in order, cursor.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#fn finish("]
+  },
+
+  "x_open": {
+   "kind": "decision",
+   "name": "Cursor word inside command words?",
+   "blurb": "The line doesn't end in space and its last word is a command word.",
+   "refs": ["src/repl/parser/walk.rs#(_, Some(i)) if i < n"]
+  },
+  "x_finish": {
+   "kind": "result",
+   "name": "Command(next_words(before it))",
+   "blurb": "Finish the word: \"p v\" offers variables, not more.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#Some(Expect::Command(spec::next_words(&typed[..i])))"]
+  },
+  "x_spec": {
+   "kind": "decision",
+   "name": "Command found?",
+   "blurb": "Did the command words name a whole command?",
+   "refs": ["src/repl/parser/walk.rs#(None, _) if open.unwrap_or(tokens.len()) == n"]
+  },
+  "x_next": {
+   "kind": "result",
+   "name": "Command(next_words(typed))",
+   "blurb": "No: nothing typed after the valid words, offer the next word.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#Some(Expect::Command(spec::next_words(&typed)))"]
+  },
+  "x_none": {
+   "kind": "result",
+   "name": "None",
+   "blurb": "No: a non-command word came before the cursor. Nothing to offer.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#(None, _) => None,"]
+  },
+  "x_closed": {
+   "kind": "decision",
+   "name": "Line ends in whitespace?",
+   "blurb": "Walk::cursor(open = false)",
+   "refs": ["src/repl/parser/walk.rs#fn cursor("]
+  },
+  "x_after": {
+   "kind": "result",
+   "name": "OptValue(pending) or Arg(peek_arg)",
+   "blurb": "Yes: a new word starts here.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#None => Expect::Arg(self.peek_arg()),"]
+  },
+  "x_role": {
+   "kind": "result",
+   "name": "From the last word's role",
+   "blurb": "No: Arg(key), OptValue(opt) narrowed past '=', or OptKey.",
+   "terminal": true,
+   "refs": ["src/repl/parser/walk.rs#fn narrow_to_value("]
+  }
+ },
+ "views": [
+  {
+   "id": "context",
+   "level": "context",
+   "title": "System context",
+   "caption": "The feature lives entirely inside repost; it touches no outside system. Sending HTTP requests is a different feature.",
+   "nodes": [
+    {"id": "user", "x": 350, "y": 40},
+    {"id": "system", "x": 350, "y": 300}
+   ],
+   "edges": [
+    {"from": "user", "to": "system", "label": "types command lines, presses Tab", "tech": "terminal"}
+   ]
+  },
+  {
+   "id": "containers",
+   "level": "container",
+   "title": "Containers",
+   "parent": "context",
+   "caption": "One process does the parsing. The workspace database is only read for completion candidates and written by the commands that run.",
+   "nodes": [
+    {"id": "user", "x": 350, "y": 40},
+    {"id": "c_repl", "x": 350, "y": 300},
+    {"id": "c_db", "x": 350, "y": 560}
+   ],
+   "edges": [
+    {"from": "user", "to": "c_repl", "label": "command lines, Tab", "tech": "rustyline"},
+    {"from": "c_repl", "to": "c_db", "label": "names for completion; command writes", "tech": "sqlx / SQLite"}
+   ]
+  },
+  {
+   "id": "components",
+   "level": "component",
+   "title": "repost REPL: parsing and completion",
+   "parent": "containers",
+   "caption": "Execution and completion share one walker. Execution reads its errors and Matches; completion reads its cursor and Matches and ignores errors.",
+   "boundaries": [
+    {"label": "repost REPL", "x": 10, "y": 270, "w": 1550, "h": 710}
+   ],
+   "nodes": [
+    {"id": "user", "x": 660, "y": 40},
+    {"id": "k_help", "x": 40, "y": 300},
+    {"id": "k_execute", "x": 350, "y": 300},
+    {"id": "k_reader", "x": 660, "y": 300},
+    {"id": "k_completer", "x": 970, "y": 300},
+    {"id": "k_specs", "x": 40, "y": 560},
+    {"id": "k_parse_command", "x": 350, "y": 560},
+    {"id": "k_walk", "x": 660, "y": 560},
+    {"id": "k_smart", "x": 1280, "y": 560},
+    {"id": "k_cmd", "x": 40, "y": 820},
+    {"id": "k_builders", "x": 350, "y": 820},
+    {"id": "k_lex", "x": 660, "y": 820},
+    {"id": "k_state", "x": 970, "y": 820},
+    {"id": "c_db", "x": 40, "y": 1080, "w": 1490}
+   ],
+   "edges": [
+    {"from": "user", "to": "k_reader", "label": "line, Tab", "tech": "terminal"},
+    {"from": "k_reader", "to": "k_execute", "label": "line (main loop)"},
+    {"from": "k_execute", "to": "k_reader", "label": "set_line after --help", "layout": {"curve": 40}},
+    {"from": "k_reader", "to": "k_completer", "label": "complete(line, pos)"},
+    {"from": "k_execute", "to": "k_help", "label": "help(kind)"},
+    {"from": "k_execute", "to": "k_parse_command", "label": "parse_command"},
+    {"from": "k_execute", "to": "k_cmd", "label": "run command", "layout": {"via": [[320, 495], [320, 755]]}},
+    {"from": "k_execute", "to": "k_state", "label": "set ws / env", "layout": {"via": [[630, 495], [630, 770], [940, 770]]}},
+    {"from": "k_help", "to": "k_specs", "label": "usage()"},
+    {"from": "k_parse_command", "to": "k_walk", "label": "walk::parse"},
+    {"from": "k_parse_command", "to": "k_builders", "label": "TryFrom<Matches>"},
+    {"from": "k_completer", "to": "k_walk", "label": "parse_completion"},
+    {"from": "k_completer", "to": "k_smart", "label": "smart_complete"},
+    {"from": "k_completer", "to": "k_specs", "label": "kind.options()", "layout": {"via": [[1095, 510], [230, 510]]}},
+    {"from": "k_walk", "to": "k_lex", "label": "lex"},
+    {"from": "k_walk", "to": "k_specs", "label": "find / next_words", "layout": {"via": [[720, 740], [165, 740]]}},
+    {"from": "k_smart", "to": "k_state", "label": "db, env"},
+    {"from": "k_smart", "to": "c_db", "label": "SELECT names, envs, values", "tech": "sqlx", "layout": {"tOff": 600}},
+    {"from": "k_state", "to": "c_db", "label": "opens workspace", "layout": {"tOff": 300}},
+    {"from": "k_cmd", "to": "c_db", "label": "INSERT / DELETE / SELECT", "tech": "sqlx", "layout": {"tOff": -600}}
+   ]
+  },
+  {
+   "id": "code-data",
+   "level": "code",
+   "title": "What a walk produces",
+   "parent": "components",
+   "caption": "Parsed is the single result of a walk. Execution reads kind, matches and errors; completion reads kind, matches, cursor and cursor_token. The two tables at the bottom are what smart completion queries.",
+   "nodes": [
+    {"id": "t_token", "x": 40, "y": 40, "h": 190},
+    {"id": "t_matches", "x": 350, "y": 40, "h": 190},
+    {"id": "t_expect", "x": 660, "y": 40, "h": 190},
+    {"id": "t_error", "x": 970, "y": 40, "h": 190},
+    {"id": "t_spec", "x": 1280, "y": 40, "h": 190},
+    {"id": "t_parsed", "x": 660, "y": 360, "h": 190},
+    {"id": "t_requests", "x": 350, "y": 680},
+    {"id": "t_variables", "x": 970, "y": 680, "h": 170}
+   ],
+   "edges": [
+    {"from": "t_token", "to": "t_parsed", "label": "cursor_token"},
+    {"from": "t_matches", "to": "t_parsed", "label": "matches"},
+    {"from": "t_expect", "to": "t_parsed", "label": "cursor"},
+    {"from": "t_error", "to": "t_parsed", "label": "errors"},
+    {"from": "t_spec", "to": "t_parsed", "label": "kind"}
+   ]
+  },
+  {
+   "id": "code-walk",
+   "level": "code",
+   "title": "Walking a line",
+   "parent": "components",
+   "caption": "The walk never stops early. Every problem is recorded with a span and the walk moves on, so later words still fill Matches and the cursor.",
+   "nodes": [
+    {"id": "w_start", "x": 40, "y": 40},
+    {"id": "w_cmdwords", "x": 350, "y": 40},
+    {"id": "w_whole", "x": 660, "y": 40},
+    {"id": "w_unknown", "x": 970, "y": 40},
+    {"id": "w_dd", "x": 350, "y": 300},
+    {"id": "w_free", "x": 660, "y": 300},
+    {"id": "w_pending", "x": 1280, "y": 300},
+    {"id": "w_done", "x": 660, "y": 560}
+   ],
+   "edges": [
+    {"from": "w_start", "to": "w_cmdwords", "label": "tokens"},
+    {"from": "w_cmdwords", "to": "w_whole", "label": "word fits"},
+    {"from": "w_whole", "to": "w_unknown", "label": "no, word fits nothing"},
+    {"from": "w_whole", "to": "w_free", "label": "yes"},
+    {"from": "w_free", "to": "w_dd", "label": "--"},
+    {"from": "w_free", "to": "w_pending", "label": "-H, --method", "layout": {"curve": -40}},
+    {"from": "w_pending", "to": "w_free", "label": "next word: its value", "layout": {"curve": -40}},
+    {"from": "w_pending", "to": "w_done", "label": "line ends: MissingValue", "layout": {"lw": 140}},
+    {"from": "w_free", "to": "w_done", "label": "line ends"},
+    {"from": "w_dd", "to": "w_done", "label": "line ends"}
+   ]
+  },
+  {
+   "id": "code-cursor",
+   "level": "code",
+   "title": "Where the cursor is",
+   "parent": "components",
+   "caption": "How walk::parse and Walk::cursor decide what completion may offer at the end of the line.",
+   "nodes": [
+    {"id": "x_open", "x": 660, "y": 40},
+    {"id": "x_finish", "x": 1280, "y": 40},
+    {"id": "x_spec", "x": 660, "y": 300},
+    {"id": "x_next", "x": 1280, "y": 300},
+    {"id": "x_none", "x": 1280, "y": 560},
+    {"id": "x_closed", "x": 660, "y": 560},
+    {"id": "x_after", "x": 350, "y": 820},
+    {"id": "x_role", "x": 970, "y": 820}
+   ],
+   "edges": [
+    {"from": "x_open", "to": "x_finish", "label": "yes"},
+    {"from": "x_open", "to": "x_spec", "label": "no"},
+    {"from": "x_spec", "to": "x_next", "label": "no, nothing after"},
+    {"from": "x_spec", "to": "x_none", "label": "no, words after"},
+    {"from": "x_spec", "to": "x_closed", "label": "yes: walk the rest"},
+    {"from": "x_closed", "to": "x_after", "label": "yes"},
+    {"from": "x_closed", "to": "x_role", "label": "no"}
+   ]
+  }
+ ],
+ "flows": [
+  {
+   "id": "f-run",
+   "title": "Run a command",
+   "caption": "c req -H 'Accept: x' get-user http://… then Enter.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "reader", "element": "k_reader"},
+    {"key": "exec", "element": "k_execute"},
+    {"key": "pc", "element": "k_parse_command"},
+    {"key": "walk", "element": "k_walk"},
+    {"key": "lex", "element": "k_lex"},
+    {"key": "specs", "element": "k_specs"},
+    {"key": "build", "element": "k_builders"},
+    {"key": "cmd", "element": "k_cmd"},
+    {"key": "db", "element": "c_db"}
+   ],
+   "steps": [
+    {"from": "user", "to": "reader", "label": "types the line, Enter"},
+    {"from": "reader", "to": "exec", "label": "input (main loop)"},
+    {"from": "exec", "to": "pc", "label": "parse_command(input)"},
+    {"from": "pc", "to": "walk", "label": "walk::parse(input)"},
+    {"from": "walk", "to": "lex", "label": "lex(input)"},
+    {"from": "lex", "to": "walk", "label": "tokens: values unquoted, spans", "reply": true},
+    {"from": "walk", "to": "specs", "label": "find / next_words on c, req"},
+    {"from": "specs", "to": "walk", "label": "CreateRequest spec", "reply": true},
+    {"from": "walk", "to": "pc", "label": "Parsed: Header opt, Name and Url args, no errors", "reply": true},
+    {"from": "pc", "to": "build", "label": "CreateRequest::try_from(matches)"},
+    {"from": "build", "to": "pc", "label": "CreateRequest", "reply": true},
+    {"from": "pc", "to": "exec", "label": "Command::CreateRequest", "reply": true},
+    {"from": "exec", "to": "cmd", "label": "create_request(args)", "detail": "The method comes from -m, else from the name's prefix (get-, create-, update-, …), else GET."},
+    {"from": "cmd", "to": "db", "label": "INSERT INTO requests"}
+   ]
+  },
+  {
+   "id": "f-walk-error",
+   "title": "Mistyped line",
+   "caption": "c req foo bar baz --bogus -H: three problems, one reported.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "exec", "element": "k_execute"},
+    {"key": "pc", "element": "k_parse_command"},
+    {"key": "walk", "element": "k_walk"}
+   ],
+   "steps": [
+    {"from": "user", "to": "exec", "label": "line, Enter"},
+    {"from": "exec", "to": "pc", "label": "parse_command"},
+    {"from": "pc", "to": "walk", "label": "walk::parse"},
+    {"from": "walk", "to": "pc", "label": "errors: ExtraArg baz, UnknownOpt --bogus, MissingValue -H", "reply": true, "detail": "Each carries its span. The walk kept going past each one."},
+    {"from": "pc", "to": "exec", "label": "Err(first error)", "reply": true, "detail": "Later errors are dropped."},
+    {"from": "exec", "to": "user", "label": "caret under baz, then the message", "reply": true, "detail": "The caret is shifted by the prompt's visible width; main prints the message with [!]."}
+   ]
+  },
+  {
+   "id": "f-check-error",
+   "title": "Line walks cleanly but a value is wrong",
+   "caption": "c var dev dev: the walk is happy, the builder is not.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "exec", "element": "k_execute"},
+    {"key": "pc", "element": "k_parse_command"},
+    {"key": "walk", "element": "k_walk"},
+    {"key": "build", "element": "k_builders"}
+   ],
+   "steps": [
+    {"from": "user", "to": "exec", "label": "c var dev dev"},
+    {"from": "exec", "to": "pc", "label": "parse_command"},
+    {"from": "pc", "to": "walk", "label": "walk::parse"},
+    {"from": "walk", "to": "pc", "label": "Name=dev, EnvVal=dev, no errors", "reply": true},
+    {"from": "pc", "to": "build", "label": "CreateVariable::try_from"},
+    {"from": "build", "to": "pc", "label": "InvalidValue(ENV=VALUE, \"dev\"), no span", "reply": true},
+    {"from": "pc", "to": "pc", "label": "locate: input.find(\"dev\")", "detail": "Finds the first dev, which is the name, not the bad value. A missing arg (empty word) points at the end of the line."},
+    {"from": "pc", "to": "exec", "label": "Err with span", "reply": true},
+    {"from": "exec", "to": "user", "label": "caret under the first dev", "reply": true}
+   ]
+  },
+  {
+   "id": "f-help",
+   "title": "Ask for help on a command",
+   "caption": "c req foo --help: help wins over any mistake, and the line comes back.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "reader", "element": "k_reader"},
+    {"key": "exec", "element": "k_execute"},
+    {"key": "pc", "element": "k_parse_command"},
+    {"key": "walk", "element": "k_walk"},
+    {"key": "help", "element": "k_help"}
+   ],
+   "steps": [
+    {"from": "user", "to": "exec", "label": "c req foo --help"},
+    {"from": "exec", "to": "pc", "label": "parse_command"},
+    {"from": "pc", "to": "walk", "label": "walk::parse"},
+    {"from": "walk", "to": "pc", "label": "kind=CreateRequest, flags=[Help], (missing <url> not checked)", "reply": true},
+    {"from": "pc", "to": "exec", "label": "Help(Some(CreateRequest))", "reply": true},
+    {"from": "exec", "to": "help", "label": "help(kind) → usage()"},
+    {"from": "help", "to": "exec", "label": "help text from the spec", "reply": true},
+    {"from": "exec", "to": "reader", "label": "set_line(\"c req foo \")", "detail": "Strips only a trailing --help or -h."},
+    {"from": "reader", "to": "user", "label": "next prompt pre-filled", "reply": true}
+   ]
+  },
+  {
+   "id": "f-complete-word",
+   "title": "Tab-complete a command word",
+   "caption": "p v<Tab> finishes the word instead of running print variables.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "reader", "element": "k_reader"},
+    {"key": "comp", "element": "k_completer"},
+    {"key": "walk", "element": "k_walk"},
+    {"key": "specs", "element": "k_specs"}
+   ],
+   "steps": [
+    {"from": "user", "to": "reader", "label": "p v, Tab"},
+    {"from": "reader", "to": "comp", "label": "complete(line, pos)"},
+    {"from": "comp", "to": "walk", "label": "parse_completion(line[..pos])"},
+    {"from": "walk", "to": "specs", "label": "next_words([p])"},
+    {"from": "specs", "to": "walk", "label": "requests, variables, environments, workspaces", "reply": true},
+    {"from": "walk", "to": "comp", "label": "cursor=Command(…), cursor_token=v", "reply": true},
+    {"from": "comp", "to": "reader", "label": "(2, [\"variables \"])", "reply": true, "detail": "First alias per word that starts with the prefix."},
+    {"from": "reader", "to": "user", "label": "line becomes p variables", "reply": true}
+   ]
+  },
+  {
+   "id": "f-complete-smart",
+   "title": "Tab-complete from the workspace",
+   "caption": "c var api_key <Tab> offers env= for environments that lack api_key. Errors and the env=value case end with no candidates.",
+   "participants": [
+    {"key": "user", "element": "user"},
+    {"key": "reader", "element": "k_reader"},
+    {"key": "comp", "element": "k_completer"},
+    {"key": "walk", "element": "k_walk"},
+    {"key": "smart", "element": "k_smart"},
+    {"key": "db", "element": "c_db"}
+   ],
+   "steps": [
+    {"from": "user", "to": "reader", "label": "c var api_key , Tab"},
+    {"from": "reader", "to": "comp", "label": "complete(line, pos)"},
+    {"from": "comp", "to": "walk", "label": "parse_completion"},
+    {"from": "walk", "to": "comp", "label": "cursor=Arg(EnvVal), Name=api_key", "reply": true, "detail": "Earlier errors (an unknown option, an extra arg) would be in Parsed too; completion ignores them."},
+    {"from": "comp", "to": "smart", "label": "smart_complete (block_in_place)"},
+    {"from": "smart", "to": "db", "label": "SELECT DISTINCT env … WHERE env lacks api_key"},
+    {"from": "db", "to": "smart", "label": "dev, prod", "reply": true},
+    {"from": "smart", "to": "comp", "label": "dev=, prod= (+ current env, minus envs typed)", "reply": true},
+    {"from": "comp", "to": "reader", "label": "candidates, quote re-added if opened", "reply": true},
+    {"from": "user", "to": "reader", "label": "prod=, Tab"},
+    {"from": "smart", "to": "db", "label": "SELECT DISTINCT value WHERE name=api_key", "detail": "Wrapped in dbg!, so the rows print to stderr over the prompt."},
+    {"from": "smart", "to": "comp", "label": "nothing: values don't start with \"prod=\"", "reply": true},
+    {"from": "comp", "to": "reader", "label": "any DB error → no candidates", "reply": true, "detail": "unwrap_or_default swallows it silently."}
+   ]
+  }
+ ],
+ "findings": [
+  {
+   "kind": "gap",
+   "title": "env=value completion never offers a value, and prints with dbg!",
+   "detail": "For c var NAME prod=<Tab> the candidates are existing values, but they are filtered by starts_with(\"prod=\"), so none survive (a code comment admits it never works). Even if one matched, the replacement would overwrite the env= part. The query result is wrapped in dbg!, which writes to stderr in the middle of the prompt.",
+   "element": "k_smart",
+   "view": "components"
+  },
+  {
+   "kind": "gap",
+   "title": "Builder errors point at the first occurrence of the word",
+   "detail": "Errors from TryFrom<Matches> have no span; locate() uses input.find(word). For c var dev dev the caret lands under the name, not the bad ENV=VALUE. The walker already knew each arg's span but Matches drops it.",
+   "element": "k_builders",
+   "view": "components"
+  },
+  {
+   "kind": "gap",
+   "title": "Help refill only strips a trailing --help or -h",
+   "detail": "c req -h foo prints help, then pre-fills the next prompt with c req -h foo unchanged, so pressing Enter prints help again. Same for a trailing space after -h.",
+   "element": "k_execute",
+   "view": "components"
+  },
+  {
+   "kind": "gap",
+   "title": "Print filters are parsed and then ignored",
+   "detail": "print requests/variables/environments accept <filter>... and the builders pass them on, but Cmd::get_requests, get_variables and get_environments take _args and select everything.",
+   "element": "k_cmd",
+   "view": "components"
+  },
+  {
+   "kind": "gap",
+   "title": "No completion for <url> or variable IDs; failures are silent",
+   "detail": "Expect::Arg(ArgKey::Url) returns nothing, and delete variables completes names but not the integer IDs it accepts; both are marked unfinished in code comments. Any sqlx error in a smart completer becomes an empty list through unwrap_or_default.",
+   "element": "k_smart",
+   "view": "components"
+  },
+  {
+   "kind": "note",
+   "title": "One walk, two readers",
+   "detail": "walk::parse never fails. parse_command reports the first error, except that --help on a named command beats every error; parse_completion returns the same Parsed and the completer ignores errors. That is why c req foo bar baz -H <Tab> still completes header names.",
+   "element": "k_walk",
+   "view": "code-walk"
+  },
+  {
+   "kind": "note",
+   "title": "Completer runs on a clone of the state, blocking the runtime",
+   "detail": "get_input hands rustyline a fresh ReplState clone before every prompt (a code comment asks for a read-only reference instead). Smart completion runs async sqlx queries with block_in_place + Handle::block_on inside the synchronous Completer callback.",
+   "element": "k_completer",
+   "view": "components"
+  }
+ ]
+}

@@ -9,7 +9,7 @@ check: fmt-check clippy test c4-check
 
 .PHONY: c4-check
 c4-check:
-	scripts/c4 --check
+	c4 check
 
 build: target/debug/repost
 release: target/release/repost
