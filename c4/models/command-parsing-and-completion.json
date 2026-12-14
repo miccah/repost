@@ -73,7 +73,7 @@
    "tech": "async, sqlx, block_in_place",
    "blurb": "Per-command candidates from the workspace and built-in header/method lists.",
    "gap": true,
-   "desc": "<code>smart_complete</code> dispatches on <code>CommandKind</code> and reads <code>Matches</code> to skip names already typed. <ul><li>create request: <code>verb-</code> prefixes, or <code>{prefix}-{name}</code> combos missing from <code>requests</code>; common headers and methods for <code>-H</code>/<code>-m</code></li><li>create variable: names used in requests; <code>env=</code> for envs that lack this variable</li><li>delete / set: names, envs, workspaces</li></ul>Runs on the tokio runtime via <code>block_in_place</code>; any error becomes no candidates.",
+   "desc": "<code>smart_complete</code> dispatches on <code>CommandKind</code> and reads <code>Matches</code> to skip names already typed. <ul><li>create request: <code>verb-</code> prefixes, or <code>{prefix}-{name}</code> combos missing from <code>requests</code>; common headers and methods for <code>-H</code>/<code>-m</code></li><li>create variable: names used in requests; <code>env=</code> for envs that lack this variable; <code>env=value</code> with values from other envs</li><li>delete / set: names, envs, workspaces</li></ul>Runs on the tokio runtime via <code>block_in_place</code>; any error becomes no candidates.",
    "refs": ["src/repl/line_reader.rs#async fn smart_complete", "src/repl/line_reader.rs#async fn create_variable", "src/repl/line_reader.rs#struct SmartCompletion", "src/repl/line_reader.rs#impl From<SmartCompletion> for Pair"]
   },
   "k_parse_command": {
@@ -595,7 +595,7 @@
   {
    "id": "f-complete-smart",
    "title": "Tab-complete from the workspace",
-   "caption": "c var api_key <Tab> offers env= for environments that lack api_key. Errors and the env=value case end with no candidates.",
+   "caption": "c var api_key <Tab> offers env= for environments that lack api_key, then prod=<Tab> offers values other environments use.",
    "participants": [
     {"key": "user", "element": "user"},
     {"key": "reader", "element": "k_reader"},
@@ -615,20 +615,13 @@
     {"from": "smart", "to": "comp", "label": "dev=, prod= (+ current env, minus envs typed)", "reply": true},
     {"from": "comp", "to": "reader", "label": "candidates, quote re-added if opened", "reply": true},
     {"from": "user", "to": "reader", "label": "prod=, Tab"},
-    {"from": "smart", "to": "db", "label": "SELECT DISTINCT value WHERE name=api_key", "detail": "Wrapped in dbg!, so the rows print to stderr over the prompt."},
-    {"from": "smart", "to": "comp", "label": "nothing: values don't start with \"prod=\"", "reply": true},
+    {"from": "smart", "to": "db", "label": "SELECT DISTINCT value WHERE name=api_key AND env != prod"},
+    {"from": "smart", "to": "comp", "label": "prod=abc, prod=xyz", "reply": true, "detail": "Each candidate keeps the typed env=, so the prefix filter and the replacement see the whole word."},
     {"from": "comp", "to": "reader", "label": "any DB error → no candidates", "reply": true, "detail": "unwrap_or_default swallows it silently."}
    ]
   }
  ],
  "findings": [
-  {
-   "kind": "gap",
-   "title": "env=value completion never offers a value, and prints with dbg!",
-   "detail": "For c var NAME prod=<Tab> the candidates are existing values, but they are filtered by starts_with(\"prod=\"), so none survive (a code comment admits it never works). Even if one matched, the replacement would overwrite the env= part. The query result is wrapped in dbg!, which writes to stderr in the middle of the prompt.",
-   "element": "k_smart",
-   "view": "components"
-  },
   {
    "kind": "gap",
    "title": "Builder errors point at the first occurrence of the word",

@@ -261,19 +261,19 @@ impl CommandCompleter {
                         .map(SmartCompletion::env_val_key)
                         .collect())
                     }
-                    Some((_env, _)) => {
-                        // Suggest the same value for variables with the same name.
-                        Ok(dbg!(
-                            sqlx::query_scalar::<_, String>(
-                                "SELECT DISTINCT value FROM variables WHERE name = ?"
-                            )
-                            .bind(name)
-                            .fetch_all(self.state.db.pool())
-                            .await?
+                    Some((env, _)) => {
+                        // Values other environments give this name, keeping
+                        // the env= already typed so the replacement and the
+                        // prefix filter both see the whole word.
+                        Ok(sqlx::query_scalar::<_, String>(
+                            "SELECT DISTINCT value FROM variables WHERE name = ?1 AND env != ?2",
                         )
+                        .bind(name)
+                        .bind(env)
+                        .fetch_all(self.state.db.pool())
+                        .await?
                         .into_iter()
-                        // TODO: smart complete for EnvValValue (this currently never works)
-                        .map(SmartCompletion::default)
+                        .map(|value| SmartCompletion::default(format!("{env}={value}")))
                         .collect())
                     }
                 }
@@ -414,5 +414,55 @@ impl From<SmartCompletion> for Pair {
             display: completion.display,
             replacement,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::db::models::Variable;
+    use crate::db::Db;
+    use crate::repl::ReplConfig;
+    use rustyline::history::History;
+
+    async fn completer() -> CommandCompleter {
+        let state = ReplState {
+            db: Db::new_playground().await.expect("playground db"),
+            conf: ReplConfig {
+                data_dir: std::env::temp_dir(),
+            },
+            env: None,
+        };
+        CommandCompleter { state }
+    }
+
+    async fn add_var(c: &CommandCompleter, name: &str, env: &str, value: &str) {
+        Variable::new(name, env, value, false, "user")
+            .save(c.state.db.pool())
+            .await
+            .expect("save variable");
+    }
+
+    /// The replacements Tab would offer at the end of `line`.
+    fn complete(c: &CommandCompleter, line: &str) -> Vec<String> {
+        let history = History::new();
+        let ctx = Context::new(&history);
+        let (_, pairs) = c.complete(line, line.len(), &ctx).expect("complete");
+        let mut out: Vec<_> = pairs.into_iter().map(|p| p.replacement).collect();
+        out.sort();
+        out
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn env_value_from_other_envs() {
+        let c = completer().await;
+        add_var(&c, "api_key", "dev", "abc").await;
+        add_var(&c, "api_key", "stage", "xyz").await;
+        assert_eq!(
+            complete(&c, "c var api_key prod="),
+            ["prod=abc ", "prod=xyz "]
+        );
+        assert_eq!(complete(&c, "c var api_key prod=x"), ["prod=xyz "]);
+        assert_eq!(complete(&c, "c var api_key dev="), ["dev=xyz "]);
     }
 }
