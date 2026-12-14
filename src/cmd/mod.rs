@@ -36,10 +36,14 @@ impl<'db> Cmd<'db> {
 
     pub(crate) async fn delete_requests(&self, args: DeleteRequestsArgs) -> Result<()> {
         for name in args.names {
-            sqlx::query("DELETE FROM requests WHERE name = ?")
-                .bind(name)
+            let deleted = sqlx::query("DELETE FROM requests WHERE name = ?")
+                .bind(&name)
                 .execute(self.db.pool())
-                .await?;
+                .await?
+                .rows_affected();
+            if deleted == 0 {
+                eprintln!("[!] No request with name: '{}'", name);
+            }
         }
         Ok(())
     }
