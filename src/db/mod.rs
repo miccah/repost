@@ -41,6 +41,18 @@ impl Db {
         Ok(db)
     }
 
+    /// An in-memory database of its own, so tests running in parallel
+    /// don't see each other's rows (the playground is shared).
+    #[cfg(test)]
+    pub(crate) async fn new_isolated() -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self::new(format!("file:test{n}?mode=memory&cache=shared"))
+            .await
+            .expect("in-memory database")
+    }
+
     /// Creates an in-memory database for experimentation.
     pub(crate) async fn new_playground() -> Result<Self> {
         Self::new(Self::PLAYGROUND).await

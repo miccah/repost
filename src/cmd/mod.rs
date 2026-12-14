@@ -70,30 +70,44 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub(crate) async fn get_requests(&self, _args: GetRequestsArgs) -> Result<Vec<Request>> {
+    pub(crate) async fn get_requests(&self, args: GetRequestsArgs) -> Result<Vec<Request>> {
         let reqs = db::query_as_request!(
             sqlx::query_as("SELECT * FROM requests")
                 .fetch_all(self.db.pool())
                 .await?
         );
-        Ok(reqs)
+        Ok(reqs
+            .into_iter()
+            .filter(|r| matches_any(&args.filters, &r.name))
+            .collect())
     }
 
-    pub(crate) async fn get_variables(&self, _args: GetVariablesArgs) -> Result<Vec<Variable>> {
+    pub(crate) async fn get_variables(&self, args: GetVariablesArgs) -> Result<Vec<Variable>> {
         let vars = db::query_as_variable!(
             sqlx::query_as("SELECT * FROM variables")
                 .fetch_all(self.db.pool())
                 .await?
         );
-        Ok(vars)
+        Ok(vars
+            .into_iter()
+            .filter(|v| matches_any(&args.filters, &v.name))
+            .collect())
     }
 
-    pub(crate) async fn get_environments(&self, _args: GetEnvironmentsArgs) -> Result<Vec<String>> {
+    pub(crate) async fn get_environments(&self, args: GetEnvironmentsArgs) -> Result<Vec<String>> {
         let envs: Vec<String> = sqlx::query_scalar("SELECT DISTINCT env FROM variables")
             .fetch_all(self.db.pool())
             .await?;
-        Ok(envs)
+        Ok(envs
+            .into_iter()
+            .filter(|e| matches_any(&args.filters, e))
+            .collect())
     }
+}
+
+/// Whether `name` contains any of `filters`. No filters matches everything.
+pub(crate) fn matches_any(filters: &[String], name: &str) -> bool {
+    filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str()))
 }
 
 #[derive(Debug)]
@@ -115,19 +129,16 @@ pub(crate) struct CreateVariableArgs {
 
 #[derive(Debug)]
 pub(crate) struct GetRequestsArgs {
-    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
 pub(crate) struct GetVariablesArgs {
-    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
 #[derive(Debug)]
 pub(crate) struct GetEnvironmentsArgs {
-    #[expect(dead_code, reason = "filtering is not implemented yet")]
     pub filters: Vec<String>,
 }
 
@@ -139,4 +150,58 @@ pub(crate) struct DeleteVariablesArgs {
 #[derive(Debug)]
 pub(crate) struct DeleteRequestsArgs {
     pub names: Vec<String>,
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[tokio::test]
+    async fn print_filters() {
+        let db = Db::new_isolated().await;
+        let cmd = Cmd::new(&db);
+        for name in ["get-user", "create-user", "get-team"] {
+            Request::new(name, Method::GET, "http://x")
+                .save(db.pool())
+                .await
+                .expect("save request");
+        }
+        for (name, env) in [("token", "dev"), ("user_id", "prod")] {
+            Variable::new(name, env, "1", false, "user")
+                .save(db.pool())
+                .await
+                .expect("save variable");
+        }
+        let filters = |fs: &[&str]| fs.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+
+        let reqs = cmd
+            .get_requests(GetRequestsArgs {
+                filters: filters(&["team", "create"]),
+            })
+            .await
+            .expect("get requests");
+        let mut names: Vec<_> = reqs.into_iter().map(|r| r.name).collect();
+        names.sort();
+        assert_eq!(names, ["create-user", "get-team"]);
+
+        let all = GetRequestsArgs { filters: vec![] };
+        assert_eq!(cmd.get_requests(all).await.expect("all").len(), 3);
+
+        let vars = cmd
+            .get_variables(GetVariablesArgs {
+                filters: filters(&["user"]),
+            })
+            .await
+            .expect("get variables");
+        assert_eq!(vars.len(), 1);
+        assert_eq!(vars[0].name, "user_id");
+
+        let envs = cmd
+            .get_environments(GetEnvironmentsArgs {
+                filters: filters(&["pr"]),
+            })
+            .await
+            .expect("get environments");
+        assert_eq!(envs, ["prod"]);
+    }
 }

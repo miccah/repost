@@ -427,7 +427,7 @@ mod test {
 
     async fn completer() -> CommandCompleter {
         let state = ReplState {
-            db: Db::new_playground().await.expect("playground db"),
+            db: Db::new_isolated().await,
             conf: ReplConfig {
                 data_dir: std::env::temp_dir(),
             },

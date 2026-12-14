@@ -5,7 +5,7 @@ mod state;
 
 pub use config::ReplConfig;
 
-use crate::cmd::Cmd;
+use crate::cmd::{self, Cmd};
 use crate::db::models::Environment;
 use crate::db::{Db, DisplayTable};
 use crate::error::{Error, ParseError, Result};
@@ -80,8 +80,14 @@ impl Repl {
                 |e| matches!(&self.state.env, Some(env) if &env.name == e),
             )
             .print_with_header(&["environment"]),
-            Command::PrintWorkspaces(_) => {
-                RowHighlighter::new(self.state.workspaces()?, |w| self.state.db.name() == w)
+            Command::PrintWorkspaces(args) => {
+                let workspaces = self
+                    .state
+                    .workspaces()?
+                    .into_iter()
+                    .filter(|w| cmd::matches_any(&args.filters, w))
+                    .collect();
+                RowHighlighter::new(workspaces, |w| self.state.db.name() == w)
                     .print_with_header(&["workspaces"])
             }
             Command::SetEnvironment(args) => {

@@ -136,7 +136,7 @@
    "name": "Cmd",
    "tech": "struct over &Db",
    "blurb": "Runs the parsed command against the workspace database.",
-   "gap": true,
+   "desc": "The print commands keep rows whose name contains any <code>&lt;filter&gt;</code> (all rows when none are given); <code>print workspaces</code> applies the same <code>matches_any</code> in <code>Repl::run</code>.",
    "refs": ["src/cmd/mod.rs#pub(crate) struct Cmd", "src/cmd/mod.rs#pub(crate) async fn get_requests"]
   },
 
@@ -625,13 +625,6 @@
    "title": "Help refill strips only a trailing --help or -h, on purpose",
    "detail": "A trailing -h is a quick look while typing: help prints and the line comes back without it, ready to finish. A --help or -h mid-line (c req --help foo) reads as a deliberate flag, so the line comes back unchanged.",
    "element": "k_execute",
-   "view": "components"
-  },
-  {
-   "kind": "gap",
-   "title": "Print filters are parsed and then ignored",
-   "detail": "print requests/variables/environments accept <filter>... and the builders pass them on, but Cmd::get_requests, get_variables and get_environments take _args and select everything.",
-   "element": "k_cmd",
    "view": "components"
   },
   {
