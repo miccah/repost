@@ -385,9 +385,9 @@
     {"from": "k_walk", "to": "k_lex", "label": "lex"},
     {"from": "k_walk", "to": "k_specs", "label": "find / next_words", "layout": {"via": [[720, 740], [165, 740]]}},
     {"from": "k_smart", "to": "k_state", "label": "db, env"},
-    {"from": "k_smart", "to": "c_db", "label": "SELECT names, envs, values", "tech": "sqlx", "layout": {"tOff": 600}},
-    {"from": "k_state", "to": "c_db", "label": "opens workspace", "layout": {"tOff": 300}},
-    {"from": "k_cmd", "to": "c_db", "label": "INSERT / DELETE / SELECT", "tech": "sqlx", "layout": {"tOff": -600}}
+    {"from": "k_smart", "to": "c_db", "label": "SELECT names, envs, values", "tech": "sqlx", "layout": {"tOff": [600, 0]}},
+    {"from": "k_state", "to": "c_db", "label": "opens workspace", "layout": {"tOff": [300, 0]}},
+    {"from": "k_cmd", "to": "c_db", "label": "INSERT / DELETE / SELECT", "tech": "sqlx", "layout": {"tOff": [-600, 0]}}
    ]
   },
   {
