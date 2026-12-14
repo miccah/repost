@@ -30,6 +30,9 @@ pub enum Error {
     #[error("IOError: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("ReadlineError: {0}")]
+    Readline(#[from] rustyline::error::ReadlineError),
+
     #[error("{0}")]
     Parse(#[from] ParseError),
 

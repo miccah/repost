@@ -48,8 +48,8 @@
    "name": "LineReader",
    "tech": "rustyline Editor, vi mode",
    "blurb": "Reads a line, keeps history, can pre-fill the next prompt.",
-   "desc": "Wraps <code>rustyline::Editor</code> with <code>CompletionType::List</code>. <code>set_line</code> stores a line that <code>read_line</code> uses as the next prompt's initial text (used after <code>--help</code>). After each read it prints any error the completer left behind. History is not saved yet (a code comment marks it).",
-   "refs": ["src/repl/line_reader.rs#pub(super) struct LineReader", "src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/line_reader.rs#completion_error: Arc<Mutex<Option<String>>>,", "src/repl/mod.rs#pub fn get_input"]
+   "desc": "Wraps <code>rustyline::Editor</code> with <code>CompletionType::List</code>. <code>set_line</code> stores a line that <code>read_line</code> uses as the next prompt's initial text (used after <code>--help</code>). It owns the <code>ExternalPrinter</code> the completer reports errors through. History is not saved yet (a code comment marks it).",
+   "refs": ["src/repl/line_reader.rs#pub(super) struct LineReader", "src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/mod.rs#pub fn get_input"]
   },
   "k_execute": {
    "kind": "component",
@@ -72,7 +72,7 @@
    "name": "Smart completers",
    "tech": "async, sqlx, block_in_place",
    "blurb": "Per-command candidates from the workspace and built-in header/method lists.",
-   "desc": "<code>smart_complete</code> dispatches on <code>CommandKind</code> and reads <code>Matches</code> to skip names already typed. <ul><li>create request: <code>verb-</code> prefixes, or <code>{prefix}-{name}</code> combos missing from <code>requests</code>; existing origins and URLs for <code>&lt;url&gt;</code>; common headers and methods for <code>-H</code>/<code>-m</code></li><li>create variable: names used in requests; <code>env=</code> for envs that lack this variable; <code>env=value</code> with values from other envs</li><li>delete / set: names, envs, workspaces; variable IDs (noted with name and env) once a digit is typed</li></ul>Runs on the tokio runtime via <code>block_in_place</code>. An error gives no candidates and is kept for <code>LineReader</code> to report after the line is read.",
+   "desc": "<code>smart_complete</code> dispatches on <code>CommandKind</code> and reads <code>Matches</code> to skip names already typed. <ul><li>create request: <code>verb-</code> prefixes, or <code>{prefix}-{name}</code> combos missing from <code>requests</code>; existing origins and URLs for <code>&lt;url&gt;</code>; common headers and methods for <code>-H</code>/<code>-m</code></li><li>create variable: names used in requests; <code>env=</code> for envs that lack this variable; <code>env=value</code> with values from other envs</li><li>delete / set: names, envs, workspaces; variable IDs (noted with name and env) once a digit is typed</li></ul>Runs on the tokio runtime via <code>block_in_place</code>. An error gives no candidates and is printed above the prompt right away through rustyline's <code>ExternalPrinter</code>, which redraws the line.",
    "refs": ["src/repl/line_reader.rs#async fn smart_complete", "src/repl/line_reader.rs#async fn create_variable", "src/repl/line_reader.rs#struct SmartCompletion", "src/repl/line_reader.rs#impl From<SmartCompletion> for Pair", "src/repl/line_reader.rs#fn origin(", "src/repl/line_reader.rs#async fn delete_variables("]
   },
   "k_parse_command": {
@@ -614,7 +614,7 @@
     {"from": "user", "to": "reader", "label": "prod=, Tab"},
     {"from": "smart", "to": "db", "label": "SELECT DISTINCT value WHERE name=api_key AND env != prod"},
     {"from": "smart", "to": "comp", "label": "prod=abc, prod=xyz", "reply": true, "detail": "Each candidate keeps the typed env=, so the prefix filter and the replacement see the whole word."},
-    {"from": "comp", "to": "reader", "label": "any DB error → no candidates, error kept", "reply": true, "detail": "The completer stores the error in a slot shared with LineReader, which prints it with [!] once the line is read, so it never draws over the prompt."}
+    {"from": "comp", "to": "reader", "label": "any DB error → no candidates, [!] printed", "reply": true, "detail": "Printed through the ExternalPrinter, so the message appears above the prompt at Tab time and the line is redrawn under it."}
    ]
   }
  ],

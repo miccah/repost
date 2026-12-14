@@ -1,10 +1,9 @@
 use rustyline::completion::{Completer, Pair};
-use rustyline::config::OutputStreamType;
+use rustyline::history::DefaultHistory;
 use rustyline::{
-    error::ReadlineError, CompletionType, Config, Context, EditMode, Editor,
-    Result as ReadlineResult,
+    error::ReadlineError, CompletionType, Config, Context, EditMode, Editor, ExternalPrinter,
+    Helper, Highlighter, Hinter, Result as ReadlineResult, Validator,
 };
-use rustyline_derive::{Helper, Highlighter, Hinter, Validator};
 
 use super::state::ReplState;
 use crate::db;
@@ -15,33 +14,38 @@ use std::iter;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 
+/// Prints above the prompt and redraws it, so it's safe to use while a
+/// line is being edited.
+type Printer = Arc<Mutex<dyn ExternalPrinter + Send>>;
+
 pub(super) struct LineReader {
-    reader: Editor<CommandCompleter>,
+    reader: Editor<CommandCompleter, DefaultHistory>,
     line: Option<String>,
-    /// The last error from smart completion, reported once the line is
-    /// read. Printing from inside the completer would draw over the prompt.
-    completion_error: Arc<Mutex<Option<String>>>,
+    printer: Printer,
 }
 
 impl LineReader {
-    pub(super) fn new() -> Self {
+    pub(super) fn new() -> Result<Self> {
         let config = Config::builder()
             .completion_type(CompletionType::List)
             .edit_mode(EditMode::Vi)
-            .output_stream(OutputStreamType::Stdout)
             .build();
-
-        Self {
-            reader: Editor::with_config(config),
+        let mut reader = Editor::with_config(config)?;
+        let printer: Printer = match reader.create_external_printer() {
+            Ok(printer) => Arc::new(Mutex::new(printer)),
+            Err(_) => Arc::new(Mutex::new(StderrPrinter)),
+        };
+        Ok(Self {
+            reader,
             line: None,
-            completion_error: Arc::default(),
-        }
+            printer,
+        })
     }
 
     pub(super) fn set_completer(&mut self, state: ReplState) {
         self.reader.set_helper(Some(CommandCompleter {
             state,
-            error: Arc::clone(&self.completion_error),
+            printer: Arc::clone(&self.printer),
         }));
     }
 
@@ -51,17 +55,10 @@ impl LineReader {
             Some(line) => self.reader.readline_with_initial(prompt, (&line, "")),
             None => self.reader.readline(prompt),
         };
-        if let Some(err) = self
-            .completion_error
-            .lock()
-            .ok()
-            .and_then(|mut err| err.take())
-        {
-            eprintln!("[!] tab completion failed: {err}");
-        }
         match readline {
             Ok(line) => {
-                self.reader.add_history_entry(line.as_str());
+                // Failing to remember a line isn't worth losing it over.
+                let _ = self.reader.add_history_entry(line.as_str());
                 *input = line;
                 Some(())
             }
@@ -91,8 +88,19 @@ impl LineReader {
 #[derive(Helper, Validator, Highlighter, Hinter)]
 struct CommandCompleter {
     state: ReplState,
-    /// Where a failed smart completion leaves its error for `LineReader`.
-    error: Arc<Mutex<Option<String>>>,
+    /// Reports a failed smart completion as soon as Tab is pressed.
+    printer: Printer,
+}
+
+/// For a terminal rustyline can't make an external printer for. Output may
+/// land on the prompt, but the error is still seen.
+struct StderrPrinter;
+
+impl ExternalPrinter for StderrPrinter {
+    fn print(&mut self, msg: String) -> ReadlineResult<()> {
+        eprintln!("{msg}");
+        Ok(())
+    }
 }
 impl Completer for CommandCompleter {
     type Candidate = Pair;
@@ -138,8 +146,9 @@ impl Completer for CommandCompleter {
                     })
                 })
                 .unwrap_or_else(|err| {
-                    if let Ok(mut slot) = self.error.lock() {
-                        *slot = Some(err.to_string());
+                    if let Ok(mut printer) = self.printer.lock() {
+                        // Nowhere left to report a failure to report.
+                        let _ = printer.print(format!("[!] tab completion failed: {err}"));
                     }
                     vec![]
                 });
@@ -511,9 +520,19 @@ mod test {
     use crate::db::models::{Request, Variable};
     use crate::db::Db;
     use crate::repl::ReplConfig;
-    use rustyline::history::History;
 
-    async fn completer() -> CommandCompleter {
+    /// Keeps what the completer printed.
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<String>>>);
+
+    impl ExternalPrinter for Recorder {
+        fn print(&mut self, msg: String) -> ReadlineResult<()> {
+            self.0.lock().expect("lock").push(msg);
+            Ok(())
+        }
+    }
+
+    async fn completer() -> (CommandCompleter, Recorder) {
         let state = ReplState {
             db: Db::new_isolated().await,
             conf: ReplConfig {
@@ -521,10 +540,12 @@ mod test {
             },
             env: None,
         };
-        CommandCompleter {
+        let printed = Recorder::default();
+        let c = CommandCompleter {
             state,
-            error: Arc::default(),
-        }
+            printer: Arc::new(Mutex::new(printed.clone())),
+        };
+        (c, printed)
     }
 
     async fn add_var(c: &CommandCompleter, name: &str, env: &str, value: &str) {
@@ -536,7 +557,7 @@ mod test {
 
     /// The replacements Tab would offer at the end of `line`.
     fn complete(c: &CommandCompleter, line: &str) -> Vec<String> {
-        let history = History::new();
+        let history = DefaultHistory::new();
         let ctx = Context::new(&history);
         let (_, pairs) = c.complete(line, line.len(), &ctx).expect("complete");
         let mut out: Vec<_> = pairs.into_iter().map(|p| p.replacement).collect();
@@ -546,7 +567,7 @@ mod test {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn env_value_from_other_envs() {
-        let c = completer().await;
+        let (c, _) = completer().await;
         add_var(&c, "api_key", "dev", "abc").await;
         add_var(&c, "api_key", "stage", "xyz").await;
         assert_eq!(
@@ -559,7 +580,7 @@ mod test {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn url_from_existing_requests() {
-        let c = completer().await;
+        let (c, _) = completer().await;
         for (name, url) in [
             ("get-user", "http://localhost:8080/user/{id}"),
             ("get-team", "http://localhost:8080/team"),
@@ -586,13 +607,13 @@ mod test {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn variable_ids_when_typing_a_number() {
-        let c = completer().await;
+        let (c, _) = completer().await;
         add_var(&c, "token", "dev", "a").await;
         add_var(&c, "token", "prod", "b").await;
         assert_eq!(complete(&c, "rm v "), ["token "]);
         assert_eq!(complete(&c, "rm v 1 "), ["token "]);
         assert_eq!(complete(&c, "rm v 1 2"), ["2 "]);
-        let history = History::new();
+        let history = DefaultHistory::new();
         let (_, pairs) = c
             .complete("rm v 1", 6, &Context::new(&history))
             .expect("complete");
@@ -600,11 +621,17 @@ mod test {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn failures_are_kept_for_the_reader() {
-        let c = completer().await;
+    async fn failures_are_printed_at_tab() {
+        let (c, printed) = completer().await;
+        complete(&c, "rm req ");
+        assert!(printed.0.lock().expect("lock").is_empty());
         c.state.db.pool().close().await;
         assert!(complete(&c, "rm req ").is_empty());
-        let err = c.error.lock().expect("lock").take();
-        assert!(err.is_some(), "the error should be kept, not dropped");
+        let printed = printed.0.lock().expect("lock");
+        assert_eq!(printed.len(), 1);
+        assert!(
+            printed[0].starts_with("[!] tab completion failed: "),
+            "{printed:?}"
+        );
     }
 }

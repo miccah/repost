@@ -32,7 +32,7 @@ impl Repl {
         };
 
         Ok(Self {
-            editor: LineReader::new(),
+            editor: LineReader::new()?,
             state,
         })
     }
