@@ -228,6 +228,28 @@ mod test {
     }
 
     #[tokio::test]
+    async fn req_save_replaces_same_name() {
+        let db = Db::new_isolated().await;
+        let old = Request::new("get-user", "GET", "http://old").header("a", "b");
+        old.save(db.pool()).await.expect("could not set");
+        let new = Request::new("get-user", "POST", "http://new").body("x");
+        new.clone()
+            .save(db.pool())
+            .await
+            .expect("could not replace");
+
+        let got: Vec<DbRequest> = sqlx::query_as("SELECT * FROM requests")
+            .fetch_all(db.pool())
+            .await
+            .expect("could not get");
+        let got: Vec<Request> = got
+            .into_iter()
+            .map(|r| r.try_into().expect("db data did not parse"))
+            .collect();
+        assert_eq!(got, [new]);
+    }
+
+    #[tokio::test]
     async fn action_get_set() {
         let db = test_db().await;
         let action = Action::new("test", ActionKind::header("request", "header", "variable"));

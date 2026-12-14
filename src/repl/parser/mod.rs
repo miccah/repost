@@ -186,7 +186,8 @@ commands!(
         help: "Create a named HTTP request",
         long_help: "Create a named request to run. Variables may be used in the form \
             {variable} in the URL, headers, and body. If method is not provided, it will \
-            be inferred from the name of the request, defaulting to GET.",
+            be inferred from the name of the request, defaulting to GET. A request with \
+            the same name is replaced.",
         args: [Name: "Name of the request", Url: "HTTP request URL"],
         opts: [Header, Method],
         flags: [],

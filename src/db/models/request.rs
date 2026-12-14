@@ -150,14 +150,20 @@ impl Request {
         vars
     }
 
-    /// Save the request to a sqlite database.
+    /// Save the request to a sqlite database, replacing any request with
+    /// the same name.
     pub(crate) async fn save(self, pool: &SqlitePool) -> Result<(), sqlx::Error> {
         let db_req: DbRequest = self.into();
-        // TODO: update on conflict
         sqlx::query(
             "INSERT INTO requests
                 (name, method, url, headers, body_kind, body)
-                VALUES (?, ?, ?, ?, ?, ?);",
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    method = excluded.method,
+                    url = excluded.url,
+                    headers = excluded.headers,
+                    body_kind = excluded.body_kind,
+                    body = excluded.body;",
         )
         .bind(db_req.name.as_str())
         .bind(db_req.method.as_str())
