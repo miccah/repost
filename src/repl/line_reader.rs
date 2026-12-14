@@ -10,6 +10,7 @@ use crate::db;
 use crate::error::Result;
 use crate::repl::parser::{self, ArgKey, CommandKind, Expect, Matches, OptKey};
 use std::collections::HashSet;
+use std::fs;
 use std::iter;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
@@ -259,6 +260,9 @@ impl CommandCompleter {
                 .iter()
                 .map(SmartCompletion::method)
                 .collect()),
+            Expect::OptValue(OptKey::Data) => {
+                Ok(prefix.strip_prefix('@').map(body_files).unwrap_or_default())
+            }
             _ => Ok(vec![]),
         }
     }
@@ -444,6 +448,35 @@ fn typed_names(matches: &Matches, prefix: &str) -> HashSet<String> {
     names.into_iter().collect()
 }
 
+/// Files for `-d @<path>`, with the `@` kept. Directories are partial so
+/// Tab keeps descending, and dotfiles show only once a `.` is typed. A
+/// name with whitespace is quoted.
+fn body_files(typed: &str) -> Vec<SmartCompletion> {
+    let (dir, name) = typed.split_at(typed.rfind('/').map_or(0, |i| i + 1));
+    let Ok(entries) = fs::read_dir(if dir.is_empty() { "." } else { dir }) else {
+        return vec![];
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok()?;
+            if file.starts_with('.') && !name.starts_with('.') {
+                return None;
+            }
+            let path = format!("@{dir}{file}");
+            // Follows symlinks, so a link to a directory descends too.
+            let cand = match fs::metadata(entry.path()) {
+                Ok(meta) if meta.is_dir() => SmartCompletion::partial(path + "/"),
+                _ => SmartCompletion::default(path),
+            };
+            let quote = file.contains(char::is_whitespace).then_some('\'');
+            Some(cand.with_delim(quote))
+        })
+        .collect();
+    files.sort_by(|a, b| a.display.cmp(&b.display));
+    files
+}
+
 /// `scheme://host/` of `url`, if it has a scheme.
 fn origin(url: &str) -> Option<String> {
     let host = url.find("://")? + 3;
@@ -483,8 +516,9 @@ impl SmartCompletion {
     fn env_val_key(s: impl AsRef<str>) -> Self {
         Self::new(CompletionKind::EnvValKey, s)
     }
+    /// Quote with `delim`, keeping a quote the candidate already has.
     fn with_delim(mut self, delim: Option<char>) -> Self {
-        self.delim = delim;
+        self.delim = delim.or(self.delim);
         self
     }
     fn with_note(mut self, note: String) -> Self {
@@ -591,6 +625,39 @@ mod test {
         );
         assert_eq!(complete(&c, "c var api_key prod=x"), ["prod=xyz "]);
         assert_eq!(complete(&c, "c var api_key dev="), ["dev=xyz "]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn body_files_after_at() {
+        let (c, _) = completer().await;
+        let dir = std::env::temp_dir().join(format!("repost-files-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).expect("make dirs");
+        for file in ["a.json", "a b.txt", ".hidden", "sub/x"] {
+            fs::write(dir.join(file), "").expect("write file");
+        }
+        let d = dir.display();
+        let got = |line: &str| complete(&c, &line.replace("DIR", &d.to_string()));
+        let want = |cands: &[&str]| -> Vec<String> {
+            cands
+                .iter()
+                .map(|s| s.replace("DIR", &d.to_string()))
+                .collect()
+        };
+
+        let all = got("c req -d @DIR/");
+        let some = got("c req -d @DIR/a.");
+        let dots = got("c req -d @DIR/.");
+        let eq = got("c req --data=@DIR/s");
+        let quoted = got("c req -d '@DIR/a ");
+        let plain = got("c req -d foo");
+        fs::remove_dir_all(&dir).expect("remove dir");
+
+        assert_eq!(all, want(&["'@DIR/a b.txt' ", "@DIR/a.json ", "@DIR/sub/"]));
+        assert_eq!(some, want(&["@DIR/a.json "]));
+        assert_eq!(dots, want(&["@DIR/.hidden "]));
+        assert_eq!(eq, want(&["@DIR/sub/"]));
+        assert_eq!(quoted, want(&["'@DIR/a b.txt' "]));
+        assert!(plain.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
