@@ -6,7 +6,7 @@
   "summary": "One never-failing walk over a REPL line, driven by data-only command specs, feeds both command execution (which reports its first error with a caret) and Tab completion (which reads its cursor and queries the workspace for candidates).",
   "state": "Rewrite in progress on refactor/rewrite: the nom parser and builders are gone, the spec walker is the only parser.",
   "repo": "miccah/repost",
-  "built_from": "866cc35"
+  "built_from": "57161cc"
  },
  "elements": {
   "user": {
@@ -49,7 +49,7 @@
    "tech": "rustyline Editor, vi mode",
    "blurb": "Reads a line, keeps history, can pre-fill the next prompt.",
    "desc": "Wraps <code>rustyline::Editor</code> with <code>CompletionType::List</code>. <code>set_line</code> stores a line that <code>read_line</code> uses as the next prompt's initial text (used after <code>--help</code>). It owns the <code>ExternalPrinter</code> the completer reports errors through. History is not saved yet (a code comment marks it).",
-   "refs": ["src/repl/line_reader.rs#pub(super) struct LineReader", "src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/mod.rs#pub fn get_input"]
+   "refs": ["src/repl/line_reader.rs#pub(super) struct LineReader", "src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/line_reader.rs#type Printer", "src/repl/mod.rs#pub fn get_input"]
   },
   "k_execute": {
    "kind": "component",
