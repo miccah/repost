@@ -12,11 +12,15 @@ use crate::error::Result;
 use crate::repl::parser::{self, ArgKey, CommandKind, Expect, Matches, OptKey};
 use std::collections::HashSet;
 use std::iter;
+use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 
 pub(super) struct LineReader {
     reader: Editor<CommandCompleter>,
     line: Option<String>,
+    /// The last error from smart completion, reported once the line is
+    /// read. Printing from inside the completer would draw over the prompt.
+    completion_error: Arc<Mutex<Option<String>>>,
 }
 
 impl LineReader {
@@ -30,11 +34,15 @@ impl LineReader {
         Self {
             reader: Editor::with_config(config),
             line: None,
+            completion_error: Arc::default(),
         }
     }
 
     pub(super) fn set_completer(&mut self, state: ReplState) {
-        self.reader.set_helper(Some(CommandCompleter { state }));
+        self.reader.set_helper(Some(CommandCompleter {
+            state,
+            error: Arc::clone(&self.completion_error),
+        }));
     }
 
     pub(super) fn read_line(&mut self, input: &mut String, prompt: &str) -> Option<()> {
@@ -43,6 +51,14 @@ impl LineReader {
             Some(line) => self.reader.readline_with_initial(prompt, (&line, "")),
             None => self.reader.readline(prompt),
         };
+        if let Some(err) = self
+            .completion_error
+            .lock()
+            .ok()
+            .and_then(|mut err| err.take())
+        {
+            eprintln!("[!] tab completion failed: {err}");
+        }
         match readline {
             Ok(line) => {
                 self.reader.add_history_entry(line.as_str());
@@ -75,6 +91,8 @@ impl LineReader {
 #[derive(Helper, Validator, Highlighter, Hinter)]
 struct CommandCompleter {
     state: ReplState,
+    /// Where a failed smart completion leaves its error for `LineReader`.
+    error: Arc<Mutex<Option<String>>>,
 }
 impl Completer for CommandCompleter {
     type Candidate = Pair;
@@ -119,7 +137,12 @@ impl Completer for CommandCompleter {
                             .await
                     })
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|err| {
+                    if let Ok(mut slot) = self.error.lock() {
+                        *slot = Some(err.to_string());
+                    }
+                    vec![]
+                });
                 return Ok((start, candidates));
             }
             _ => vec![],
@@ -157,8 +180,8 @@ impl CommandCompleter {
             CommandKind::SetWorkspace => self.set_workspace(cursor).await,
             CommandKind::CreateRequest => self.create_request(prefix, cursor).await,
             CommandKind::CreateVariable => self.create_variable(prefix, matches, cursor).await,
-            CommandKind::DeleteRequests => self.delete_requests(matches).await,
-            CommandKind::DeleteVariables => self.delete_variables(matches).await,
+            CommandKind::DeleteRequests => self.delete_requests(prefix, matches).await,
+            CommandKind::DeleteVariables => self.delete_variables(prefix, matches).await,
             _ => return Ok(vec![]),
         }?
         .into_iter()
@@ -198,8 +221,24 @@ impl CommandCompleter {
                 }
             }
             Expect::Arg(ArgKey::Url) => {
-                // TODO
-                Ok(vec![])
+                // Existing requests' origins to keep typing after, and
+                // their whole URLs.
+                let urls: HashSet<String> =
+                    sqlx::query_scalar::<_, String>("SELECT DISTINCT url FROM requests")
+                        .fetch_all(self.state.db.pool())
+                        .await?
+                        .into_iter()
+                        .collect();
+                let origins: HashSet<String> = urls
+                    .iter()
+                    .filter_map(|url| origin(url))
+                    .filter(|o| !urls.contains(o))
+                    .collect();
+                Ok(origins
+                    .iter()
+                    .map(SmartCompletion::partial)
+                    .chain(urls.iter().map(SmartCompletion::default))
+                    .collect())
             }
             Expect::Arg(_) => Ok(vec![]),
             Expect::OptValue(OptKey::Header) => Ok(Self::COMMON_HEADERS
@@ -282,8 +321,12 @@ impl CommandCompleter {
         }
     }
 
-    async fn delete_requests(&self, matches: Matches) -> Result<Vec<SmartCompletion>> {
-        let existing_names: HashSet<_> = matches.arg_values(ArgKey::Name).into_iter().collect();
+    async fn delete_requests(
+        &self,
+        prefix: &str,
+        matches: Matches,
+    ) -> Result<Vec<SmartCompletion>> {
+        let existing_names = typed_names(&matches, prefix);
         Ok(sqlx::query_scalar::<_, String>("SELECT name FROM requests")
             .fetch_all(self.state.db.pool())
             .await?
@@ -293,9 +336,26 @@ impl CommandCompleter {
             .collect())
     }
 
-    async fn delete_variables(&self, matches: Matches) -> Result<Vec<SmartCompletion>> {
-        // TODO: complete IDs
-        let existing_names: HashSet<_> = matches.arg_values(ArgKey::Name).into_iter().collect();
+    async fn delete_variables(
+        &self,
+        prefix: &str,
+        matches: Matches,
+    ) -> Result<Vec<SmartCompletion>> {
+        let existing_names = typed_names(&matches, prefix);
+        // A number is an ID: offer IDs, noting which variable each one is.
+        if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(sqlx::query_as::<_, (i64, String, String)>(
+                "SELECT id, name, env FROM variables ORDER BY id",
+            )
+            .fetch_all(self.state.db.pool())
+            .await?
+            .into_iter()
+            .filter(|(id, ..)| !existing_names.contains(&id.to_string()))
+            .map(|(id, name, env)| {
+                SmartCompletion::default(id.to_string()).with_note(format!("{name} ({env})"))
+            })
+            .collect());
+        }
         Ok(
             sqlx::query_scalar::<_, String>("SELECT DISTINCT name FROM variables")
                 .fetch_all(self.state.db.pool())
@@ -346,6 +406,25 @@ struct SmartCompletion {
     display: String,
     kind: CompletionKind,
     delim: Option<char>,
+    /// Shown next to the candidate in the list, never inserted.
+    note: Option<String>,
+}
+
+/// Names already given before the word being typed, which is in `matches`
+/// too when it's non-empty.
+fn typed_names(matches: &Matches, prefix: &str) -> HashSet<String> {
+    let mut names = matches.arg_values(ArgKey::Name);
+    if !prefix.is_empty() {
+        names.pop();
+    }
+    names.into_iter().collect()
+}
+
+/// `scheme://host/` of `url`, if it has a scheme.
+fn origin(url: &str) -> Option<String> {
+    let host = url.find("://")? + 3;
+    let end = url[host..].find('/').map_or(url.len(), |i| host + i);
+    Some(format!("{}/", &url[..end]))
 }
 
 enum CompletionKind {
@@ -362,6 +441,7 @@ impl SmartCompletion {
             kind,
             display: value.as_ref().to_string(),
             delim: None,
+            note: None,
         }
     }
     fn default(s: impl AsRef<str>) -> Self {
@@ -381,6 +461,10 @@ impl SmartCompletion {
     }
     fn with_delim(mut self, delim: Option<char>) -> Self {
         self.delim = delim;
+        self
+    }
+    fn with_note(mut self, note: String) -> Self {
+        self.note = Some(note);
         self
     }
     fn starts_with(&self, prefix: impl AsRef<str>) -> bool {
@@ -410,8 +494,12 @@ impl From<SmartCompletion> for Pair {
             (CompletionKind::EnvValKey, None) => format!("{}=", completion.display),
             (CompletionKind::EnvValKey, Some(c)) => format!("{c}{}=", completion.display),
         };
+        let display = match completion.note {
+            Some(note) => format!("{}  {note}", completion.display),
+            None => completion.display,
+        };
         Self {
-            display: completion.display,
+            display,
             replacement,
         }
     }
@@ -420,7 +508,7 @@ impl From<SmartCompletion> for Pair {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::db::models::Variable;
+    use crate::db::models::{Request, Variable};
     use crate::db::Db;
     use crate::repl::ReplConfig;
     use rustyline::history::History;
@@ -433,7 +521,10 @@ mod test {
             },
             env: None,
         };
-        CommandCompleter { state }
+        CommandCompleter {
+            state,
+            error: Arc::default(),
+        }
     }
 
     async fn add_var(c: &CommandCompleter, name: &str, env: &str, value: &str) {
@@ -464,5 +555,56 @@ mod test {
         );
         assert_eq!(complete(&c, "c var api_key prod=x"), ["prod=xyz "]);
         assert_eq!(complete(&c, "c var api_key dev="), ["dev=xyz "]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn url_from_existing_requests() {
+        let c = completer().await;
+        for (name, url) in [
+            ("get-user", "http://localhost:8080/user/{id}"),
+            ("get-team", "http://localhost:8080/team"),
+            ("get-root", "https://api.example.com"),
+        ] {
+            Request::new(name, "GET", url)
+                .save(c.state.db.pool())
+                .await
+                .expect("save request");
+        }
+        assert_eq!(
+            complete(&c, "c req foo http://"),
+            [
+                "http://localhost:8080/",
+                "http://localhost:8080/team ",
+                "http://localhost:8080/user/{id} ",
+            ]
+        );
+        assert_eq!(
+            complete(&c, "c req foo https"),
+            ["https://api.example.com ", "https://api.example.com/"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn variable_ids_when_typing_a_number() {
+        let c = completer().await;
+        add_var(&c, "token", "dev", "a").await;
+        add_var(&c, "token", "prod", "b").await;
+        assert_eq!(complete(&c, "rm v "), ["token "]);
+        assert_eq!(complete(&c, "rm v 1 "), ["token "]);
+        assert_eq!(complete(&c, "rm v 1 2"), ["2 "]);
+        let history = History::new();
+        let (_, pairs) = c
+            .complete("rm v 1", 6, &Context::new(&history))
+            .expect("complete");
+        assert_eq!(pairs[0].display, "1  token (dev)");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failures_are_kept_for_the_reader() {
+        let c = completer().await;
+        c.state.db.pool().close().await;
+        assert!(complete(&c, "rm req ").is_empty());
+        let err = c.error.lock().expect("lock").take();
+        assert!(err.is_some(), "the error should be kept, not dropped");
     }
 }
