@@ -3,7 +3,7 @@ use crate::db::models::Environment;
 use crate::db::Db;
 use crate::error::Result;
 use colored::Colorize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Session state shared by command execution and tab completion: the
 /// current workspace database and environment.
@@ -78,6 +78,23 @@ impl ReplState {
                 vars.into_iter().collect()
             }
         })
+    }
+
+    /// Values of the variables in the current environment, by name. The
+    /// newest wins when a name has several. Empty with no environment.
+    pub(super) async fn variable_values(&self) -> Result<HashMap<String, String>> {
+        let Some(env) = &self.env else {
+            return Ok(HashMap::new());
+        };
+        let rows: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT name, value FROM variables WHERE env = ? ORDER BY id")
+                .bind(&env.name)
+                .fetch_all(self.db.pool())
+                .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect())
     }
 
     pub(super) fn workspaces(&self) -> Result<Vec<String>> {

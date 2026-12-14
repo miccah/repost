@@ -191,6 +191,7 @@ impl CommandCompleter {
             CommandKind::CreateVariable => self.create_variable(prefix, matches, cursor).await,
             CommandKind::DeleteRequests => self.delete_requests(prefix, matches).await,
             CommandKind::DeleteVariables => self.delete_variables(prefix, matches).await,
+            CommandKind::RunRequest => self.run_request(cursor).await,
             _ => return Ok(vec![]),
         }?
         .into_iter()
@@ -343,6 +344,20 @@ impl CommandCompleter {
             .filter(|s| !existing_names.contains(s))
             .map(SmartCompletion::default)
             .collect())
+    }
+
+    async fn run_request(&self, cursor: Expect) -> Result<Vec<SmartCompletion>> {
+        match cursor {
+            Expect::Arg(ArgKey::Name) => {
+                Ok(sqlx::query_scalar::<_, String>("SELECT name FROM requests")
+                    .fetch_all(self.state.db.pool())
+                    .await?
+                    .into_iter()
+                    .map(SmartCompletion::default)
+                    .collect())
+            }
+            _ => Ok(vec![]),
+        }
     }
 
     async fn delete_variables(

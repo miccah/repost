@@ -2,7 +2,7 @@ use super::variable::VarString;
 use crate::error::Error;
 use reqwest::{Body, Method};
 use sqlx::{FromRow, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::{TryFrom, TryInto};
 
 #[derive(Debug, FromRow, PartialEq)]
@@ -132,6 +132,24 @@ impl Request {
     {
         self.body = Some(RequestBody::Payload(body.into()));
         self
+    }
+
+    /// Build the HTTP request to send, with every {variable} replaced by
+    /// its value in `values`.
+    pub(crate) fn to_reqwest(
+        &self,
+        client: &reqwest::Client,
+        values: &HashMap<String, String>,
+    ) -> reqwest::RequestBuilder {
+        let mut builder = client.request(self.method.clone(), self.url.substitute(values));
+        for (key, value) in &self.headers {
+            builder = builder.header(key.substitute(values), value.substitute(values));
+        }
+        match &self.body {
+            Some(RequestBody::Blob(body)) => builder.body(body.clone()),
+            Some(RequestBody::Payload(body)) => builder.body(body.substitute(values)),
+            None => builder,
+        }
     }
 
     /// Returns the unique set of input variables for this request.

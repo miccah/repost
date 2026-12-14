@@ -16,6 +16,7 @@ COMMANDS:
     set workspace         Set the REPL's workspace
     delete requests       Delete requests
     delete variables      Delete variables
+    run                   Send a named HTTP request
     help                  Print this help message
 
 ----------------------------------------------------------------------------
@@ -157,6 +158,18 @@ USAGE:
 
 ARGS:
     [name]    Name or integer ID of the variable to delete
+
+----------------------------------------------------------------------------
+Send a named HTTP request
+
+    Send a request and print the response. Its {variables} are replaced by their
+    values in the current environment, and every variable it uses must have one.
+
+USAGE:
+    run <name>
+
+ARGS:
+    <name>    Name of the request to send
 
 ----------------------------------------------------------------------------
 Print this help message

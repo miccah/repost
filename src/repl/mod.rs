@@ -9,6 +9,7 @@ use crate::cmd::{self, Cmd};
 use crate::db::models::Environment;
 use crate::db::{Db, DisplayTable};
 use crate::error::{Error, ParseError, Result};
+use colored::Colorize;
 use line_reader::LineReader;
 use parser::Command;
 use state::ReplState;
@@ -66,6 +67,10 @@ impl Repl {
             Command::CreateVariable(args) => cmd.create_variable(args.try_into()?).await?,
             Command::DeleteRequests(args) => cmd.delete_requests(args.into()).await?,
             Command::DeleteVariables(args) => cmd.delete_variables(args.into()).await?,
+            Command::RunRequest(args) => {
+                let values = self.state.variable_values().await?;
+                print_exchange(&cmd.run_request(args.into(), &values).await?);
+            }
             Command::PrintRequests(args) => {
                 let existing_variables = self.state.variables().await?;
                 let existing_variables = existing_variables.iter().map(|s| s.as_str()).collect();
@@ -141,6 +146,26 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> DisplayTable for RowHighlighter<T, F> {
                     });
             }
         }
+    }
+}
+
+/// Print what was sent and the response, curl -v style. A JSON body is
+/// pretty-printed.
+fn print_exchange(x: &cmd::Exchange) {
+    let dim = |line: String| println!("{}", line.bright_black());
+    dim(format!("> {} {}", x.sent.method, x.sent.url));
+    for (k, v) in &x.sent.headers {
+        dim(format!("> {k}: {v}"));
+    }
+    println!();
+    dim(format!("< {}", x.status));
+    for (k, v) in &x.headers {
+        dim(format!("< {k}: {v}"));
+    }
+    println!();
+    match serde_json::from_slice::<serde_json::Value>(&x.body) {
+        Ok(json) => println!("{json:#}"),
+        Err(_) => println!("{}", String::from_utf8_lossy(&x.body)),
     }
 }
 

@@ -169,7 +169,7 @@ mod test {
     fn next_words_by_prefix() {
         assert_eq!(
             firsts(next_words(&[])),
-            ["create", "print", "set", "delete", "help"]
+            ["create", "print", "set", "delete", "run", "help"]
         );
         assert_eq!(firsts(next_words(&["c"])), ["request", "variable"]);
         assert_eq!(firsts(next_words(&["rm"])), ["requests", "variables"]);

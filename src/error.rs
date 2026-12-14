@@ -30,6 +30,15 @@ pub enum Error {
     #[error("IOError: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("HTTPError: {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("no request with name: '{0}'")]
+    RequestNotFound(String),
+
+    #[error("no value in this environment for: {0}")]
+    MissingVariables(String),
+
     #[error("could not read '{0}': {1}")]
     ReadFile(String, #[source] std::io::Error),
 

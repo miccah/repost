@@ -9,6 +9,7 @@ mod print_variables;
 mod print_workspaces;
 #[cfg(test)]
 mod prop_tests;
+mod run_request;
 mod set_environment;
 mod set_workspace;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub(super) use print_environments::PrintEnvironments;
 pub(super) use print_requests::PrintRequests;
 pub(super) use print_variables::PrintVariables;
 pub(super) use print_workspaces::PrintWorkspaces;
+pub(super) use run_request::RunRequest;
 pub(super) use set_environment::SetEnvironment;
 pub(super) use set_workspace::SetWorkspace;
 pub(super) use walk::{Expect, Matches, Parsed};
@@ -291,6 +293,17 @@ commands!(
         flags: [],
         rest: [#[optional] Name: "Name or integer ID of the variable to delete"],
     },
+    RunRequest {
+        words: [Run],
+        help: "Send a named HTTP request",
+        long_help: "Send a request and print the response. Its {variables} are replaced by \
+            their values in the current environment, and every variable it uses must \
+            have one.",
+        args: [Name: "Name of the request to send"],
+        opts: [],
+        flags: [],
+        rest: [],
+    },
 );
 
 /// Walk a line for tab completion. Errors are there too, but completion
@@ -321,6 +334,7 @@ command_keys!(
     Workspaces => ["workspaces", "workspace", "ws", "w"],
     Set => ["set", "use", "u"],
     Delete => ["delete", "del", "remove", "rm"],
+    Run => ["run", "send"],
 );
 
 opt_keys!(
@@ -390,7 +404,7 @@ mod test {
         let cases = [
             (
                 "crate",
-                "unknown command 'crate', expected one of: create, print, set, delete, help",
+                "unknown command 'crate', expected one of: create, print, set, delete, run, help",
                 "crate",
             ),
             (

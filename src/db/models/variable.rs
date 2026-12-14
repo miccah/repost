@@ -3,7 +3,7 @@ use chrono::{DateTime, Local};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, FromRow, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Display, Formatter};
 use std::sync::LazyLock;
 
@@ -120,6 +120,10 @@ impl From<DbVariable> for Variable {
     }
 }
 
+/// A {variable} in a VarString.
+static VAR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{(\w[\w\d-]*)\}").expect("variable regex is valid"));
+
 /// A string that contains {variables}.
 /// Variables may not be nested, and variable names begin with an alphanumeric character and
 /// contains alphanumeric, and `-` characters.
@@ -137,6 +141,19 @@ impl VarString {
         self.source.as_str()
     }
 
+    /// The source with each {variable} replaced by its value in `values`.
+    /// Variables without a value are left as they are.
+    pub(crate) fn substitute(&self, values: &HashMap<String, String>) -> String {
+        VAR_RE
+            .replace_all(&self.source, |cap: &regex::Captures<'_>| {
+                values
+                    .get(&cap[1])
+                    .cloned()
+                    .unwrap_or_else(|| cap[0].to_string())
+            })
+            .into_owned()
+    }
+
     pub(crate) fn variables(&self) -> HashSet<&str> {
         let mut vars = HashSet::new();
         for var in &self.vars {
@@ -151,12 +168,9 @@ where
     T: Into<String>,
 {
     fn from(source: T) -> Self {
-        static RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\{(\w[\w\d-]*)\}").expect("variable regex is valid"));
         let source = source.into();
-        let re = &*RE;
         let mut vars = HashSet::new();
-        for cap in re.captures_iter(&source) {
+        for cap in VAR_RE.captures_iter(&source) {
             vars.insert(cap[1].to_string());
         }
 
@@ -210,5 +224,15 @@ mod test {
         test("{foo{bar}", vec!["bar"]);
         test("{9}", vec!["9"]);
         test("{foo_bar}{_bar}", vec!["foo_bar", "_bar"]);
+    }
+
+    #[test]
+    fn substitute() {
+        let values = [("id", "7"), ("host-name", "api")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let vs: VarString = "http://{host-name}/u/{id}?q={missing}".into();
+        assert_eq!(vs.substitute(&values), "http://api/u/7?q={missing}");
     }
 }

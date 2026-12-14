@@ -2,15 +2,15 @@
 source: src/repl/parser/snapshot_tests.rs
 ---
 ""
-  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at None
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["run", "send"], ["help", "h", "what", "wut", "?"]])) at None
      Matches { args: [], opts: [], flags: [] }
 
 "c"
-  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at Some("c")
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["run", "send"], ["help", "h", "what", "wut", "?"]])) at Some("c")
      Matches { args: [], opts: [], flags: [] }
 
 "create"
-  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["help", "h", "what", "wut", "?"]])) at Some("create")
+  => Some(Command([["create", "new", "add", "c"], ["print", "get", "show", "p"], ["set", "use", "u"], ["delete", "del", "remove", "rm"], ["run", "send"], ["help", "h", "what", "wut", "?"]])) at Some("create")
      Matches { args: [], opts: [], flags: [] }
 
 "create "

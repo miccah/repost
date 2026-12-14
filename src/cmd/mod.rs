@@ -3,8 +3,10 @@ use crate::db::{
     models::{Request, Variable},
     Db,
 };
-use crate::error::Result;
-use reqwest::Method;
+use crate::error::{Error, Result};
+use reqwest::{Method, StatusCode};
+use std::collections::HashMap;
+use std::time::Duration;
 
 pub(crate) struct Cmd<'db> {
     db: &'db Db,
@@ -24,6 +26,48 @@ impl<'db> Cmd<'db> {
 
         req.save(self.db.pool()).await?;
         Ok(())
+    }
+
+    /// Send the request named in `args`, with its {variables} replaced by
+    /// `values`, and return what went out and what came back.
+    pub(crate) async fn run_request(
+        &self,
+        args: RunRequestArgs,
+        values: &HashMap<String, String>,
+    ) -> Result<Exchange> {
+        let req = db::query_as_request!(
+            sqlx::query_as("SELECT * FROM requests WHERE name = ?")
+                .bind(&args.name)
+                .fetch_all(self.db.pool())
+                .await?
+        )
+        .pop()
+        .ok_or(Error::RequestNotFound(args.name))?;
+
+        let mut missing: Vec<_> = req
+            .input_variables()
+            .into_iter()
+            .filter(|var| !values.contains_key(*var))
+            .collect();
+        if !missing.is_empty() {
+            missing.sort_unstable();
+            return Err(Error::MissingVariables(missing.join(", ")));
+        }
+
+        let client = reqwest::Client::builder().timeout(TIMEOUT).build()?;
+        let request = req.to_reqwest(&client, values).build()?;
+        let sent = Sent {
+            method: request.method().clone(),
+            url: request.url().to_string(),
+            headers: header_pairs(request.headers()),
+        };
+        let resp = client.execute(request).await?;
+        Ok(Exchange {
+            sent,
+            status: resp.status(),
+            headers: header_pairs(resp.headers()),
+            body: resp.bytes().await?.to_vec(),
+        })
     }
 
     pub(crate) async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
@@ -109,6 +153,38 @@ impl<'db> Cmd<'db> {
     }
 }
 
+/// How long to wait for a response before giving up.
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A request that was sent, and its response.
+#[derive(Debug)]
+pub(crate) struct Exchange {
+    pub sent: Sent,
+    pub status: StatusCode,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// What went out, after variables were replaced.
+#[derive(Debug)]
+pub(crate) struct Sent {
+    pub method: Method,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+fn header_pairs(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
+}
+
 /// Whether `name` contains any of `filters`. No filters matches everything.
 pub(crate) fn matches_any(filters: &[String], name: &str) -> bool {
     filters.is_empty() || filters.iter().any(|f| name.contains(f.as_str()))
@@ -149,6 +225,11 @@ pub(crate) struct GetEnvironmentsArgs {
 #[derive(Debug)]
 pub(crate) struct DeleteVariablesArgs {
     pub name_or_ids: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RunRequestArgs {
+    pub name: String,
 }
 
 #[derive(Debug)]
@@ -207,5 +288,89 @@ mod test {
             .await
             .expect("get environments");
         assert_eq!(envs, ["prod"]);
+    }
+
+    /// Serve one HTTP exchange on a local port: return the request it got
+    /// and answer with `response`.
+    async fn serve_once(response: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut got = Vec::new();
+            let mut buf = [0; 1024];
+            loop {
+                let n = sock.read(&mut buf).await.expect("read");
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length: "))
+                        .map_or(0, |l| l.parse().expect("content length"));
+                    if n == 0 || body.len() >= len {
+                        break;
+                    }
+                }
+            }
+            sock.write_all(response.as_bytes()).await.expect("write");
+            String::from_utf8(got).expect("utf-8 request")
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn run_request_substitutes_and_sends() {
+        let (base, server) =
+            serve_once("HTTP/1.1 201 Created\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                .await;
+        let db = Db::new_isolated().await;
+        Request::new("create-user", Method::POST, format!("{base}/users/{{id}}"))
+            .header("x-token", "{token}")
+            .body("{\"name\": \"{name}\"}")
+            .save(db.pool())
+            .await
+            .expect("save request");
+        let values = [("id", "7"), ("token", "abc"), ("name", "ann")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+
+        let args = RunRequestArgs {
+            name: String::from("create-user"),
+        };
+        let x = Cmd::new(&db)
+            .run_request(args, &values)
+            .await
+            .expect("run request");
+        assert_eq!(x.status, StatusCode::CREATED);
+        assert_eq!(x.body, b"ok");
+        assert_eq!(x.sent.url, format!("{base}/users/7"));
+
+        let got = server.await.expect("server");
+        assert!(got.starts_with("POST /users/7 HTTP/1.1\r\n"), "{got}");
+        assert!(got.contains("x-token: abc\r\n"), "{got}");
+        assert!(got.ends_with("{\"name\": \"ann\"}"), "{got}");
+    }
+
+    #[tokio::test]
+    async fn run_request_failures() {
+        let db = Db::new_isolated().await;
+        let cmd = Cmd::new(&db);
+        Request::new("get-user", Method::GET, "http://localhost/{id}/{b}")
+            .save(db.pool())
+            .await
+            .expect("save request");
+        let run = |name: &str| RunRequestArgs {
+            name: name.to_string(),
+        };
+
+        let err = cmd.run_request(run("nope"), &HashMap::new()).await;
+        assert!(matches!(err, Err(Error::RequestNotFound(n)) if n == "nope"));
+        let err = cmd.run_request(run("get-user"), &HashMap::new()).await;
+        assert!(matches!(err, Err(Error::MissingVariables(v)) if v == "b, id"));
     }
 }
