@@ -36,6 +36,7 @@ ARGS:
 OPTIONS:
     -H, --header <header>    HTTP request header, as KEY: VALUE
     -m, --method <method>    HTTP request method
+    -d, --data <data>        HTTP request body, or @FILE to read it from a file
 
 ----------------------------------------------------------------------------
 Create a variable for an environment

@@ -189,7 +189,7 @@ commands!(
             be inferred from the name of the request, defaulting to GET. A request with \
             the same name is replaced.",
         args: [Name: "Name of the request", Url: "HTTP request URL"],
-        opts: [Header, Method],
+        opts: [Header, Method, Data],
         flags: [],
         rest: [],
     },
@@ -327,6 +327,7 @@ opt_keys!(
     Help => (["--help", "-h"], "Print help"),
     Header => (["--header", "-H"], "HTTP request header, as KEY: VALUE"),
     Method => (["--method", "-m"], "HTTP request method"),
+    Data => (["--data", "-d"], "HTTP request body, or @FILE to read it from a file"),
     Secret => (["--secret", "-s"], "Mark this variable as secret"),
 );
 

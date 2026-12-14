@@ -30,6 +30,9 @@ pub enum Error {
     #[error("IOError: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("could not read '{0}': {1}")]
+    ReadFile(String, #[source] std::io::Error),
+
     #[error("ReadlineError: {0}")]
     Readline(#[from] rustyline::error::ReadlineError),
 
