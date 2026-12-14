@@ -566,7 +566,7 @@
     {"from": "pc", "to": "exec", "label": "Help(Some(CreateRequest))", "reply": true},
     {"from": "exec", "to": "help", "label": "help(kind) → usage()"},
     {"from": "help", "to": "exec", "label": "help text from the spec", "reply": true},
-    {"from": "exec", "to": "reader", "label": "set_line(\"c req foo \")", "detail": "Strips only a trailing --help or -h."},
+    {"from": "exec", "to": "reader", "label": "set_line(\"c req foo \")", "detail": "Strips only a trailing --help or -h, so you can check usage mid-line and keep typing."},
     {"from": "reader", "to": "user", "label": "next prompt pre-filled", "reply": true}
    ]
   },
@@ -637,9 +637,9 @@
    "view": "components"
   },
   {
-   "kind": "gap",
-   "title": "Help refill only strips a trailing --help or -h",
-   "detail": "c req -h foo prints help, then pre-fills the next prompt with c req -h foo unchanged, so pressing Enter prints help again. Same for a trailing space after -h.",
+   "kind": "note",
+   "title": "Help refill strips only a trailing --help or -h, on purpose",
+   "detail": "A trailing -h is a quick look while typing: help prints and the line comes back without it, ready to finish. A --help or -h mid-line (c req --help foo) reads as a deliberate flag, so the line comes back unchanged.",
    "element": "k_execute",
    "view": "components"
   },
