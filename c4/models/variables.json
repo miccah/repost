@@ -4,9 +4,9 @@
     "name": "Variables",
     "slug": "variables",
     "summary": "Named values per environment, created with create variable, listed with print variables, scoped by set environment, filled into a request's {variables} when it's listed or run, masked when secret, and deleted with delete variables.",
-    "state": "Rewrite in progress on refactor/rewrite: create, print, set env, delete and substitution work; response-into-variable actions aren't wired in.",
+    "state": "Rewrite in progress on refactor/rewrite: create, print, set env, delete, one request per value, and masking work; response-into-variable actions aren't wired in.",
     "repo": "miccah/repost",
-    "built_from": "9f9a5e5"
+    "built_from": "0a2dc1e"
   },
   "elements": {
     "user": {
@@ -69,8 +69,8 @@
       "kind": "component",
       "name": "Repl::execute",
       "tech": "Rust",
-      "blurb": "Dispatches variable and environment commands; masks secrets in run's output.",
-      "desc": "Routes <code>create variable</code>, <code>delete variables</code> and the print commands to <code>Cmd</code>, and <code>set environment</code> to <code>ReplState</code>. For <code>run</code> it fetches the environment's values and secrets from <code>ReplState</code>, hands the values to <code>Cmd::run_request</code> and prints the exchange through <code>mask_secrets</code>, longest secret first. <code>print requests</code> greens the names whose variables are all defined.",
+      "blurb": "Dispatches variable and environment commands; prints each exchange run sends.",
+      "desc": "Routes <code>create variable</code> and the print commands to <code>Cmd</code>, and <code>set environment</code> to <code>ReplState</code>. <code>delete variables</code> goes to <code>Cmd</code> with the current environment, then <code>ReplState</code> forgets the environment if no variable has it anymore. For <code>run</code> it fetches every value of each name, with <code>is_secret</code>, from <code>ReplState</code>, and <code>Cmd::run_request</code> calls it back once per request sent. <code>print_exchange</code> prints the sent lines as given (already masked) and masks the response by the secret values that request sent. <code>print requests</code> greens the names whose variables are all defined.",
       "refs": [
         "src/repl/mod.rs#pub async fn execute",
         "src/repl/mod.rs#Command::CreateVariable(args)",
@@ -78,55 +78,60 @@
         "src/repl/mod.rs#Command::PrintVariables(args)",
         "src/repl/mod.rs#Command::PrintEnvironments(args)",
         "src/repl/mod.rs#Command::SetEnvironment(args)",
-        "src/repl/mod.rs#fn mask_secrets"
-      ],
-      "gap": true
+        "src/repl/mod.rs#Command::RunRequest(args)",
+        "src/repl/mod.rs#fn print_exchange"
+      ]
     },
     "k_parser": {
       "kind": "component",
       "name": "Variable command builders",
       "tech": "Rust",
-      "blurb": "Turn parsed words into create, print, delete and set-env args; split ENV=VALUE.",
-      "desc": "<code>create variable NAME [--secret] ENV=VALUE...</code> needs at least one pair, and each must contain <code>=</code> (else <code>invalid value, expected ENV=VALUE</code> with a caret under that word). Pairs split on the first <code>=</code>, so values may contain <code>=</code>, and the env may be empty. <code>source</code> is always <code>user</code>.",
+      "blurb": "Turn parsed words into create, print, delete and set-env args; check names, split ENV=VALUE.",
+      "desc": "<code>create variable NAME [--secret] ENV=VALUE...</code> needs a NAME a request can use as <code>{NAME}</code> (else <code>invalid value, expected NAME of letters, digits, _ and -</code>) and at least one pair, each containing <code>=</code> (else <code>invalid value, expected ENV=VALUE</code>), with a caret under the word. Pairs split on the first <code>=</code>, so values may contain <code>=</code>, and the env may be empty. <code>source</code> is always <code>user</code>.",
       "refs": [
         "src/repl/parser/mod.rs#pub(crate) fn parse_command",
         "src/repl/parser/create_variable.rs#impl TryFrom<Matches> for CreateVariable",
         "src/repl/parser/create_variable.rs#impl TryFrom<CreateVariable> for cmd::CreateVariableArgs",
         "src/repl/parser/delete_variables.rs#impl From<Matches> for DeleteVariables",
         "src/repl/parser/print_variables.rs#impl From<Matches> for PrintVariables",
-        "src/repl/parser/set_environment.rs#impl From<Matches> for SetEnvironment"
+        "src/repl/parser/set_environment.rs#impl From<Matches> for SetEnvironment",
+        "src/db/models/variable.rs#pub(crate) fn is_variable_name"
       ]
     },
     "k_cmd": {
       "kind": "component",
       "name": "Cmd",
       "tech": "Rust",
-      "blurb": "Inserts, lists (filtered), and deletes variables; lists environments.",
-      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up the ids with <code>name = ?1 OR id = ?1</code> across every environment, prints <code>[!] No variable with name or ID</code> when none match (or the lookup fails), and deletes them by id.",
+      "blurb": "Inserts (resolving stand-ins), lists, deletes in the env; sends a request per value set.",
+      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. A value that is a stand-in, <code>*****#ID</code>, is swapped for the value of secret row ID of the same name, and saved as secret; if any doesn't resolve, nothing is saved (<code>SecretNotFound</code>). <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up ids with <code>(name = ?1 OR id = ?1)</code>, in the current environment when one is set, prints <code>[!] No variable with name or ID</code> (naming the environment) when none match, returns a failed lookup as the error, and deletes by id. <code>run_request</code> makes one value set per request with <code>value_sets</code>: as many as the longest list, the i-th values paired, shorter lists looping. For each it builds the request, and builds it again with markers for the secrets to get the masked sent lines (<code>masked_sent</code>), falling back to masking the secrets' text if that build fails.",
       "refs": [
         "src/cmd/mod.rs#pub(crate) async fn create_variable",
         "src/cmd/mod.rs#pub(crate) async fn delete_variables",
         "src/cmd/mod.rs#pub(crate) async fn get_variables",
         "src/cmd/mod.rs#pub(crate) async fn get_environments",
-        "src/cmd/mod.rs#pub(crate) fn matches_any"
-      ],
-      "gap": true
+        "src/cmd/mod.rs#pub(crate) fn matches_any",
+        "src/cmd/mod.rs#async fn secret_behind",
+        "src/cmd/mod.rs#pub(crate) fn stand_in_id",
+        "src/cmd/mod.rs#fn value_sets<T: Clone>",
+        "src/cmd/mod.rs#fn masked_sent",
+        "src/cmd/mod.rs#pub(crate) fn mask_secrets"
+      ]
     },
     "k_state": {
       "kind": "component",
       "name": "ReplState",
       "tech": "Rust",
-      "blurb": "The current environment; its variable names, values (newest wins) and secrets.",
-      "desc": "<code>set_environment</code> accepts a name only when some variable has it (a <code>SELECT 1 ... LIMIT 1</code> that fails with RowNotFound otherwise); no name clears it. The environment shows in the prompt in cyan. <code>variable_values</code> reads rows in id order into a map, so the newest row wins; <code>secret_values</code> is every distinct non-empty value of a secret row in the environment.",
+      "blurb": "The current environment, unset when it stops existing; every value of each name, with is_secret.",
+      "desc": "<code>set_environment</code> accepts a name only when some variable has it (<code>has_environment</code>, a <code>SELECT 1 ... LIMIT 1</code> with <code>fetch_optional</code>), else <code>EnvironmentNotFound</code>; no name clears it. <code>forget_missing_environment</code> unsets it when no variable has it anymore: after <code>set_workspace</code> and after <code>delete variables</code>. The environment shows in the prompt in cyan. <code>variable_values</code> reads rows in id order into a list per name, oldest first, each a <code>Value</code> with its row's <code>is_secret</code>.",
       "refs": [
         "src/repl/state.rs#pub(super) struct ReplState",
         "src/repl/state.rs#pub(super) async fn set_environment",
         "src/repl/state.rs#pub(super) async fn variables",
         "src/repl/state.rs#pub(super) async fn variable_values",
-        "src/repl/state.rs#pub(super) async fn secret_values",
-        "src/repl/state.rs#pub(super) fn prompt"
-      ],
-      "gap": true
+        "src/repl/state.rs#pub(super) fn prompt",
+        "src/repl/state.rs#async fn has_environment",
+        "src/repl/state.rs#pub(super) async fn forget_missing_environment"
+      ]
     },
     "k_print": {
       "kind": "component",
@@ -165,27 +170,28 @@
       "kind": "component",
       "name": "VarString",
       "tech": "Rust, regex",
-      "blurb": "Finds {name} in a string and substitutes values.",
-      "desc": "<code>\\{(\\w[\\w\\d-]*)\\}</code>: a word character, then word characters and dashes. A name without a value is left as typed, braces included.",
+      "blurb": "Finds {name} in a string, substitutes values, and says which names it can find.",
+      "desc": "<code>\\{(\\w[\\w\\d-]*)\\}</code>: a word character, then word characters and dashes. A name without a value is left as typed, braces included. <code>is_variable_name</code> checks a whole name against the same regex, for <code>create variable</code>.",
       "refs": [
         "src/db/models/variable.rs#pub(crate) struct VarString",
         "src/db/models/variable.rs#static VAR_RE",
-        "src/db/models/variable.rs#pub(crate) fn substitute"
-      ],
-      "gap": true
+        "src/db/models/variable.rs#pub(crate) fn substitute",
+        "src/db/models/variable.rs#pub(crate) fn is_variable_name"
+      ]
     },
     "k_completer": {
       "kind": "component",
       "name": "Variable completers",
       "tech": "rustyline Completer",
-      "blurb": "Tab: names from requests, env= keys, values from other envs, envs, names and IDs.",
-      "desc": "<code>create variable</code>: names are the {variables} of stored requests; then <code>env=</code> for environments without this name (plus the current one); after <code>env=</code>, the values other environments give this name. <code>delete variables</code>: names, or IDs with <code>name (env)</code> notes once a digit is typed. <code>set environment</code>: every environment but the current one.",
+      "blurb": "Tab: names from requests, env= keys, other envs' values (secrets as stand-ins), envs, names, IDs.",
+      "desc": "<code>create variable</code>: names are the {variables} of stored requests; then <code>env=</code> for environments without this name (plus the current one); after <code>env=</code>, the values other environments give this name, a secret as the stand-in <code>*****#ID</code> of the first row with that value, colored by ID in the list (<code>highlight_candidate</code>). <code>delete variables</code>: names, or IDs with <code>name (env)</code> notes once a digit is typed, only from the current environment when one is set. <code>set environment</code>: every environment but the current one.",
       "refs": [
         "src/repl/line_reader.rs#async fn create_variable(",
         "src/repl/line_reader.rs#async fn delete_variables(",
-        "src/repl/line_reader.rs#async fn set_environment(&self, cursor: Expect)"
-      ],
-      "gap": true
+        "src/repl/line_reader.rs#async fn set_environment(&self, cursor: Expect)",
+        "src/repl/line_reader.rs#fn highlight_candidate",
+        "src/repl/line_reader.rs#fn stand_in_color"
+      ]
     },
     "t_args": {
       "kind": "table",
@@ -299,19 +305,18 @@
     "e_check": {
       "kind": "decision",
       "name": "Any variable has env X?",
-      "blurb": "set environment X: SELECT 1 FROM variables WHERE env = X.",
+      "blurb": "set environment X: SELECT 1 FROM variables WHERE env = X, fetch_optional.",
       "refs": [
         "src/repl/state.rs#SELECT 1 FROM variables WHERE env = ? LIMIT 1"
       ]
     },
     "e_err": {
       "kind": "result",
-      "name": "[!] DbError: no rows returned",
-      "blurb": "Raw sqlx RowNotFound; environment unchanged.",
+      "name": "[!] no variable has environment: 'X'",
+      "blurb": "EnvironmentNotFound; environment unchanged.",
       "refs": [
-        "src/error.rs#Db(#[from] sqlx::Error)"
-      ],
-      "gap": true
+        "src/error.rs#EnvironmentNotFound(String)"
+      ]
     },
     "e_active": {
       "kind": "state",
@@ -322,13 +327,13 @@
       ]
     },
     "e_stale": {
-      "kind": "state",
-      "name": "X with no variables",
-      "blurb": "delete variables removed X's last row, or set workspace to one without X. Still set.",
+      "kind": "decision",
+      "name": "Any variable still has X?",
+      "blurb": "After delete variables, or set workspace: forget_missing_environment.",
       "refs": [
+        "src/repl/state.rs#pub(super) async fn forget_missing_environment",
         "src/repl/state.rs#pub(super) async fn set_workspace"
-      ],
-      "gap": true
+      ]
     },
     "v_start": {
       "kind": "start",
@@ -349,9 +354,9 @@
     "v_row": {
       "kind": "decision",
       "name": "A row with name in env?",
-      "blurb": "One or more values; create variable adds one each time.",
+      "blurb": "One or more values, oldest first; create variable adds one each time.",
       "refs": [
-        "src/repl/state.rs#SELECT name, value FROM variables WHERE env = ? ORDER BY id"
+        "src/repl/state.rs#SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id"
       ]
     },
     "v_missing": {
@@ -364,35 +369,48 @@
     },
     "v_newest": {
       "kind": "result",
-      "name": "Newest value only",
-      "blurb": "One request with the highest id's value; the other values aren't sent.",
+      "name": "One request per value set",
+      "blurb": "max(N, M) requests: the i-th values paired, shorter lists looping.",
       "refs": [
-        "src/repl/state.rs#newest wins when a name has several"
-      ],
-      "gap": true
+        "src/cmd/mod.rs#fn value_sets<T: Clone>"
+      ]
     },
     "v_secret": {
       "kind": "decision",
-      "name": "Value of any secret row in env?",
-      "blurb": "Matched as text in run's printed lines.",
+      "name": "Is the value sent a secret row's?",
+      "blurb": "Each value carries its own row's is_secret.",
       "refs": [
-        "src/repl/state.rs#WHERE env = ? AND is_secret AND value IS NOT NULL AND value != ''"
+        "src/repl/state.rs#SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id"
       ]
     },
     "v_masked": {
       "kind": "result",
       "name": "Printed as *****",
-      "blurb": "Sent as is; masked in every printed line, body too.",
+      "blurb": "Sent as is. Masked where it was used in the URL and headers, encoded or not; in the response, wherever its text shows.",
       "refs": [
-        "src/repl/mod.rs#fn mask_secrets"
+        "src/cmd/mod.rs#fn masked_sent",
+        "src/cmd/mod.rs#pub(crate) fn mask_secrets"
       ]
     },
     "v_plain": {
       "kind": "result",
       "name": "Printed as is",
-      "blurb": "Including a secret's value in a URL that got percent-encoded.",
+      "blurb": "Values that aren't secret, other values of a secret name, and text equal to a secret that wasn't sent.",
       "refs": [
         "src/repl/mod.rs#fn print_exchange"
+      ]
+    },
+    "t_value": {
+      "kind": "table",
+      "name": "Value",
+      "tech": "Rust struct",
+      "blurb": "One value of a name in the current env, as run uses it.",
+      "refs": [
+        "src/cmd/mod.rs#pub(crate) struct Value"
+      ],
+      "rows": [
+        "text: String",
+        "secret: bool"
       ]
     }
   },
@@ -603,7 +621,7 @@
         {
           "from": "k_execute",
           "to": "k_state",
-          "label": "set environment; values and secrets for run, names for print requests",
+          "label": "set environment; forget a missing one; values with is_secret for run, names for print requests",
           "layout": {
             "via": [
               [
@@ -757,6 +775,9 @@
           "id": "t_varstring",
           "x": 970,
           "y": 300
+        },
+        {
+          "id": "t_value"
         }
       ],
       "edges": [
@@ -785,6 +806,11 @@
           "to": "t_variables",
           "label": "{name} matches name",
           "tech": "by text"
+        },
+        {
+          "from": "t_variables",
+          "to": "t_value",
+          "label": "variable_values: one per row"
         }
       ]
     },
@@ -793,7 +819,7 @@
       "level": "code",
       "title": "The current environment",
       "parent": "components",
-      "caption": "In memory only. Set when some variable has the name; never cleared except by set environment with no name.",
+      "caption": "In memory only. Set when some variable has the name; unset by set environment with no name, or once no variable has it after delete variables or set workspace.",
       "nodes": [
         {
           "id": "e_start",
@@ -871,12 +897,12 @@
         {
           "from": "e_active",
           "to": "e_stale",
-          "label": "delete variables last of X; set workspace"
+          "label": "delete variables; set workspace"
         },
         {
           "from": "e_stale",
           "to": "e_active",
-          "label": "create variable NAME X=…",
+          "label": "yes",
           "layout": {
             "curve": 40
           }
@@ -884,7 +910,7 @@
         {
           "from": "e_stale",
           "to": "e_none",
-          "label": "set environment",
+          "label": "no: unset",
           "layout": {
             "via": [
               [
@@ -973,7 +999,7 @@
         {
           "from": "v_newest",
           "to": "v_secret",
-          "label": "run prints"
+          "label": "each request, as run prints it"
         },
         {
           "from": "v_secret",
@@ -1120,6 +1146,72 @@
           "from": "exec",
           "to": "user",
           "label": "prompt; token now has two values in dev",
+          "reply": true
+        }
+      ]
+    },
+    {
+      "id": "f-create-stand-in",
+      "title": "Copy a secret by its stand-in",
+      "caption": "create variable token prod=*****#3, after Tab offered it",
+      "participants": [
+        {
+          "key": "user",
+          "element": "user"
+        },
+        {
+          "key": "exec",
+          "element": "k_execute"
+        },
+        {
+          "key": "cmd",
+          "element": "k_cmd"
+        },
+        {
+          "key": "var",
+          "element": "k_variable"
+        },
+        {
+          "key": "db",
+          "element": "c_db"
+        }
+      ],
+      "steps": [
+        {
+          "from": "user",
+          "to": "exec",
+          "label": "create variable token prod=*****#3, Enter"
+        },
+        {
+          "from": "exec",
+          "to": "cmd",
+          "label": "create_variable"
+        },
+        {
+          "from": "cmd",
+          "to": "db",
+          "label": "SELECT value … WHERE id = 3 AND name = token AND is_secret"
+        },
+        {
+          "from": "db",
+          "to": "cmd",
+          "label": "abc (or none: SecretNotFound, nothing saved)",
+          "reply": true
+        },
+        {
+          "from": "cmd",
+          "to": "var",
+          "label": "Variable::new(token, prod, abc, secret), save"
+        },
+        {
+          "from": "var",
+          "to": "db",
+          "label": "INSERT INTO variables"
+        },
+        {
+          "from": "exec",
+          "to": "user",
+          "label": "prompt; the secret never shown",
           "reply": true
         }
       ]
@@ -1394,19 +1486,19 @@
         {
           "from": "db",
           "to": "state",
-          "label": "RowNotFound",
+          "label": "no row (fetch_optional: None)",
           "reply": true
         },
         {
           "from": "state",
           "to": "exec",
-          "label": "Error::Db",
+          "label": "Error::EnvironmentNotFound",
           "reply": true
         },
         {
           "from": "exec",
           "to": "user",
-          "label": "[!] DbError: no rows returned by a query …; env unchanged",
+          "label": "[!] no variable has environment: 'nope'; env unchanged",
           "reply": true
         }
       ]
@@ -1414,7 +1506,7 @@
     {
       "id": "f-run",
       "title": "Send with variables",
-      "caption": "run get-user, env dev, token secret",
+      "caption": "run get-user, env dev, token has values abc (secret) and def",
       "participants": [
         {
           "key": "user",
@@ -1459,28 +1551,33 @@
         {
           "from": "state",
           "to": "db",
-          "label": "SELECT name, value … WHERE env = dev ORDER BY id"
+          "label": "SELECT name, value, is_secret … WHERE env = dev ORDER BY id"
         },
         {
           "from": "state",
           "to": "exec",
-          "label": "{token: def, id: 7}: one value per name, the newest",
+          "label": "{token: [abc*, def], id: [7]}: every value",
           "reply": true
         },
         {
           "from": "exec",
           "to": "cmd",
-          "label": "run_request(args, values)"
+          "label": "run_request(args, values, print each)"
+        },
+        {
+          "from": "cmd",
+          "to": "cmd",
+          "label": "value_sets: {abc*, 7}, {def, 7}"
         },
         {
           "from": "cmd",
           "to": "req",
-          "label": "to_reqwest(values): substitute each VarString"
+          "label": "to_reqwest(abc, 7); again with a marker for abc"
         },
         {
           "from": "cmd",
           "to": "http",
-          "label": "request with values filled in"
+          "label": "request with abc, 7"
         },
         {
           "from": "http",
@@ -1491,24 +1588,30 @@
         {
           "from": "cmd",
           "to": "exec",
-          "label": "Exchange",
-          "reply": true
-        },
-        {
-          "from": "exec",
-          "to": "state",
-          "label": "secret_values()"
-        },
-        {
-          "from": "state",
-          "to": "exec",
-          "label": "[abc, def]: every secret row's value",
+          "label": "Exchange: sent lines with abc as *****; secrets [abc]",
           "reply": true
         },
         {
           "from": "exec",
           "to": "user",
-          "label": "exchange, each secret value as *****",
+          "label": "exchange; abc masked in the response too",
+          "reply": true
+        },
+        {
+          "from": "cmd",
+          "to": "http",
+          "label": "request with def, 7: nothing secret"
+        },
+        {
+          "from": "cmd",
+          "to": "exec",
+          "label": "Exchange; secrets []",
+          "reply": true
+        },
+        {
+          "from": "exec",
+          "to": "user",
+          "label": "second exchange, as is",
           "reply": true
         }
       ]
@@ -1531,6 +1634,10 @@
           "element": "k_cmd"
         },
         {
+          "key": "state",
+          "element": "k_state"
+        },
+        {
           "key": "db",
           "element": "c_db"
         }
@@ -1544,28 +1651,28 @@
         {
           "from": "exec",
           "to": "cmd",
-          "label": "delete_variables"
+          "label": "delete_variables(args, dev)"
         },
         {
           "from": "cmd",
           "to": "db",
-          "label": "SELECT id … WHERE name = token OR id = token"
+          "label": "SELECT id … WHERE (name = token OR id = token) AND env = dev"
         },
         {
           "from": "db",
           "to": "cmd",
-          "label": "ids in dev and prod",
+          "label": "token's id in dev",
           "reply": true
         },
         {
           "from": "cmd",
           "to": "db",
-          "label": "DELETE … WHERE id IN (…): every env"
+          "label": "DELETE … WHERE id IN (…): prod's token stays"
         },
         {
           "from": "cmd",
           "to": "db",
-          "label": "SELECT id … WHERE name = 4 OR id = 4"
+          "label": "SELECT id … (name = 4 OR id = 4) AND env = dev"
         },
         {
           "from": "cmd",
@@ -1575,7 +1682,7 @@
         {
           "from": "cmd",
           "to": "db",
-          "label": "SELECT id … WHERE name = nope OR id = nope"
+          "label": "SELECT id … (name = nope OR id = nope) AND env = dev"
         },
         {
           "from": "db",
@@ -1586,13 +1693,23 @@
         {
           "from": "cmd",
           "to": "user",
-          "label": "[!] No variable with name or ID: 'nope'",
+          "label": "[!] No variable with name or ID in environment 'dev': 'nope'",
           "reply": true
         },
         {
           "from": "exec",
+          "to": "state",
+          "label": "forget_missing_environment()"
+        },
+        {
+          "from": "state",
+          "to": "db",
+          "label": "SELECT 1 … WHERE env = dev"
+        },
+        {
+          "from": "exec",
           "to": "user",
-          "label": "prompt; env dev kept even if now empty",
+          "label": "prompt; [ws] > if dev has no variables left",
           "reply": true
         }
       ]
@@ -1674,60 +1791,18 @@
         {
           "from": "tab",
           "to": "db",
-          "label": "SELECT DISTINCT value … WHERE name = token AND env != prod"
+          "label": "SELECT MIN(id), value, is_secret … WHERE name = token AND env != prod GROUP BY value"
         },
         {
           "from": "tab",
           "to": "reader",
-          "label": "prod=abc, prod=def: secret values too",
+          "label": "prod=def, prod=*****#3 (secret, colored by ID)",
           "reply": true
         }
       ]
     }
   ],
   "findings": [
-    {
-      "kind": "gap",
-      "title": "Tab shows secret values",
-      "detail": "After create variable NAME env=, Tab offers the values other environments give NAME with no is_secret filter, so a --secret value print variables hides as ***** is printed in the completion list and can be inserted into the line. Intended fix: complete a secret as a stable, color-coded stand-in instead of its text.",
-      "element": "k_completer",
-      "view": "components"
-    },
-    {
-      "kind": "gap",
-      "title": "delete variables ignores the current environment",
-      "detail": "The help says only variables from the current environment are deleted when one is set. delete_variables never reads it: delete variables token deletes token in every environment.",
-      "element": "k_cmd",
-      "view": "components"
-    },
-    {
-      "kind": "gap",
-      "title": "run sends one request, not one per value",
-      "detail": "A variable may have several values in an environment, on purpose: run should send max(N, M) requests, pairing the i-th values and looping the shorter lists, as the legacy runner did (4ea5f97). The rewrite's variable_values collapses each name into a map that keeps the highest id, so run sends one request with the newest values and ignores the rest. print variables and delete variables NAME do see every value.",
-      "element": "v_newest",
-      "view": "code-value"
-    },
-    {
-      "kind": "gap",
-      "title": "set environment to an unknown name prints a raw DbError",
-      "detail": "set_environment checks with fetch_one, so a name with no variables reports [!] DbError: no rows returned by a query that expected to return at least one row, not a message about the environment.",
-      "element": "e_err",
-      "view": "code-env"
-    },
-    {
-      "kind": "gap",
-      "title": "The environment outlives its variables",
-      "detail": "Environments are derived from variables, so one with no variables doesn't exist. But nothing unsets the REPL's environment when it stops existing: delete_variables doesn't touch ReplState, and set_workspace keeps env when the new workspace has no variable in it. The prompt still shows it, and every request that uses a variable is refused. Both should unset it.",
-      "element": "e_stale",
-      "view": "code-env"
-    },
-    {
-      "kind": "gap",
-      "title": "delete variables hides database errors as 'No variable'",
-      "detail": "The SELECT in delete_variables ends in unwrap_or_else(|_| Vec::new()), so a real database failure (I/O, a locked file) prints [!] No variable with name or ID, like a typo. The friendly message should be only for a lookup that found nothing; an error should be shown as the error.",
-      "element": "k_cmd",
-      "view": "components"
-    },
     {
       "kind": "note",
       "title": "Environments are derived, not stored",
@@ -1736,24 +1811,31 @@
       "view": "code-data"
     },
     {
-      "kind": "gap",
-      "title": "create variable names aren't checked against the {name} syntax",
-      "detail": "VarString only finds names matching \\w[\\w\\d-]*, but create variable stores any name. create variable my.token dev=x is saved and listed, and no request can ever use it.",
-      "element": "k_varstring",
+      "kind": "note",
+      "title": "source is always 'user'",
+      "detail": "The source column and print variables's source column exist for response-into-variable actions, which aren't wired in, so every row says user.",
+      "element": "k_parser",
       "view": "components"
     },
     {
       "kind": "gap",
-      "title": "run masks by find-and-replace on the printed text",
-      "detail": "Before printing the exchange, run replaces each secret value of the current environment with ***** wherever that text appears, longest first. It doesn't know where the value was used, so: (1) any other text equal to a secret is masked too, say a secret 'admin' also hides 'admin' in a response body; (2) a secret that changed form on the way out isn't masked, say 'a b' in a URL is printed as a%20b in the clear; (3) every value of a secret variable is masked, not just the one sent.",
+      "title": "A secret in the host is masked by its text",
+      "detail": "masked_sent rebuilds the request with a marker per secret. If that build fails where the real one didn't, say a secret is part of the host, run falls back to replacing the secret's text in the sent lines, so a form changed by encoding is printed in the clear again.",
+      "element": "k_cmd",
+      "view": "components"
+    },
+    {
+      "kind": "note",
+      "title": "The response is masked by text",
+      "detail": "Where a secret ends up in a response can't be known, so run masks the text of each secret it sent wherever it shows in the response's headers and body. Unrelated text equal to one is masked too; secrets it didn't send aren't.",
       "element": "k_execute",
       "view": "components"
     },
     {
       "kind": "note",
-      "title": "source is always 'user'",
-      "detail": "The source column and print variables's source column exist for response-into-variable actions, which aren't wired in, so every row says user.",
-      "element": "k_parser",
+      "title": "A typed *****#ID is a stand-in",
+      "detail": "create variable reads any value of the form *****#ID as a stand-in, so a real value with that text can't be stored: it resolves to row ID's secret or fails with SecretNotFound.",
+      "element": "k_cmd",
       "view": "components"
     }
   ]
