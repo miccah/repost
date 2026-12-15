@@ -19,8 +19,10 @@ impl<'db> Cmd<'db> {
 
     pub(crate) async fn create_request(&self, args: CreateRequestArgs) -> Result<()> {
         let req = Request::new(args.name, args.method, args.url).headers(args.headers);
-        let req = match args.body {
-            Some(body) => req.body(body),
+        // A text body can hold {variables}; anything else is sent as is.
+        let req = match args.body.map(String::from_utf8) {
+            Some(Ok(text)) => req.body(text),
+            Some(Err(e)) => req.body_raw(e.into_bytes()),
             None => req,
         };
 
@@ -196,7 +198,7 @@ pub(crate) struct CreateRequestArgs {
     pub url: String,
     pub method: Method,
     pub headers: Vec<(String, String)>,
-    pub body: Option<String>,
+    pub body: Option<Vec<u8>>,
 }
 
 #[derive(Debug)]

@@ -112,7 +112,6 @@ impl Request {
 
     /// Set the request body to exact data.
     /// This function is recommended if you don't intend to use variables in the request body.
-    #[expect(dead_code, reason = "blob bodies are not exposed in the REPL yet")]
     pub(crate) fn body_raw<B>(mut self, body: B) -> Self
     where
         B: Into<Body>,

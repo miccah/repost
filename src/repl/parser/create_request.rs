@@ -76,12 +76,12 @@ impl TryFrom<CreateRequest> for cmd::CreateRequestArgs {
     }
 }
 
-/// The body text for a --data value: the value itself, or the contents of
-/// FILE for `@FILE`, like curl.
-fn read_body(data: String) -> Result<String, Error> {
+/// The body for a --data value: the value itself, or the bytes of FILE for
+/// `@FILE`, like curl.
+fn read_body(data: String) -> Result<Vec<u8>, Error> {
     match data.strip_prefix('@') {
-        Some(path) => fs::read_to_string(path).map_err(|e| Error::ReadFile(path.to_string(), e)),
-        None => Ok(data),
+        Some(path) => fs::read(path).map_err(|e| Error::ReadFile(path.to_string(), e)),
+        None => Ok(data.into_bytes()),
     }
 }
 
@@ -105,7 +105,7 @@ mod test {
     use crate::cmd::CreateRequestArgs;
     use crate::error::Error;
 
-    fn body(line: &str) -> Result<Option<String>, Error> {
+    fn body(line: &str) -> Result<Option<Vec<u8>>, Error> {
         let Command::CreateRequest(args) = parse_command(line)? else {
             panic!("{line:?} is not create request");
         };
@@ -139,7 +139,7 @@ mod test {
         assert_eq!(body("c req foo url").expect("no body"), None);
         assert_eq!(
             body("c req -d '{\"id\": {id}}' foo url").expect("inline"),
-            Some(String::from("{\"id\": {id}}"))
+            Some(b"{\"id\": {id}}".to_vec())
         );
 
         let path = std::env::temp_dir().join(format!("repost-body-{}.txt", std::process::id()));
@@ -147,7 +147,14 @@ mod test {
         let line = format!("c req --data @{} foo url", path.display());
         let got = body(&line);
         std::fs::remove_file(&path).expect("remove body file");
-        assert_eq!(got.expect("file"), Some(String::from("from {file}")));
+        assert_eq!(got.expect("file"), Some(b"from {file}".to_vec()));
+
+        let path = std::env::temp_dir().join(format!("repost-body-{}.bin", std::process::id()));
+        std::fs::write(&path, [0xff, 0x00, 0xfe]).expect("write binary body file");
+        let line = format!("c req -d @{} foo url", path.display());
+        let got = body(&line);
+        std::fs::remove_file(&path).expect("remove binary body file");
+        assert_eq!(got.expect("binary file"), Some(vec![0xff, 0x00, 0xfe]));
 
         let err = body("c req -d @/no/such/file foo url").expect_err("missing file");
         assert!(matches!(err, Error::ReadFile(ref p, _) if p == "/no/such/file"));
