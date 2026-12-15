@@ -6,7 +6,7 @@
   "summary": "A named HTTP request is created from a REPL line (method from -m, its name, or its body), stored as one row in the workspace database (replacing one with the same name), listed with its name in green when the current environment has every {variable} it uses, sent with run, and deleted by name.",
   "state": "Rewrite in progress on refactor/rewrite: create (with -d body), replace, print, run and delete work; response-into-variable actions aren't wired in.",
   "repo": "miccah/repost",
-  "built_from": "39b1c04"
+  "built_from": "793dbae"
  },
  "elements": {
   "user": {
@@ -77,13 +77,14 @@
    "name": "Repl::execute",
    "tech": "Rust",
    "blurb": "Dispatches the parsed request command; prints errors with a caret.",
-   "desc": "<code>run</code> matches the <code>Command</code>: <code>CreateRequest</code> and <code>DeleteRequests</code> go straight to <code>Cmd</code>; <code>PrintRequests</code> first asks <code>ReplState</code> for the variable names in the current environment, then prints through <code>RowHighlighter</code>; <code>RunRequest</code> asks it for their values, calls <code>Cmd::run_request</code>, and prints the exchange curl <code>-v</code> style (sent and received headers dimmed, a JSON body pretty-printed). Any error is printed by <code>main</code> as <code>[!] …</code>.",
+   "desc": "<code>run</code> matches the <code>Command</code>: <code>CreateRequest</code> and <code>DeleteRequests</code> go straight to <code>Cmd</code>; <code>PrintRequests</code> first asks <code>ReplState</code> for the variable names in the current environment, then prints through <code>RowHighlighter</code>; <code>RunRequest</code> asks it for their values, calls <code>Cmd::run_request</code>, and prints the exchange curl <code>-v</code> style (sent and received headers dimmed, a JSON body pretty-printed), with every secret variable's value masked as <code>*****</code>. Any error is printed by <code>main</code> as <code>[!] …</code>.",
    "refs": [
     "src/repl/mod.rs#pub async fn execute",
     "src/repl/mod.rs#Command::CreateRequest(args) => cmd.create_request(args.try_into()?).await?",
     "src/repl/mod.rs#Command::DeleteRequests(args)",
     "src/repl/mod.rs#Command::RunRequest(args)",
-    "src/repl/mod.rs#fn print_exchange"
+    "src/repl/mod.rs#fn print_exchange",
+    "src/repl/mod.rs#fn mask_secrets"
    ]
   },
   "k_parser": {
@@ -91,7 +92,7 @@
    "name": "Request command builders",
    "tech": "Rust",
    "blurb": "Turn parsed words into create, print, run and delete args; read the body; pick the method.",
-   "desc": "<code>CreateRequest</code> takes <code>&lt;name&gt; &lt;url&gt;</code>, repeated <code>-H</code>, one <code>-m</code> and one <code>-d</code>; a header without <code>:</code> is an <code>InvalidValue</code> pointing at it. Converting to <code>CreateRequestArgs</code> splits headers on the first <code>:</code>, reads the body (<code>-d text</code> as is, <code>-d @FILE</code> from the file, like curl; an unreadable file is <code>ReadFile</code>), and picks the method (see <i>Choosing the method</i>). <code>PrintRequests</code> keeps filters, <code>DeleteRequests</code> keeps names, <code>RunRequest</code> keeps one name.",
+   "desc": "<code>CreateRequest</code> takes <code>&lt;name&gt; &lt;url&gt;</code>, repeated <code>-H</code>, one <code>-m</code> and one <code>-d</code>; a header without <code>:</code> is an <code>InvalidValue</code> pointing at it. Converting to <code>CreateRequestArgs</code> splits headers on the first <code>:</code>, reads the body as bytes (<code>-d text</code> as is, <code>-d @FILE</code> from the file, like curl; an unreadable file is <code>ReadFile</code>), and picks the method (see <i>Choosing the method</i>). <code>PrintRequests</code> keeps filters, <code>DeleteRequests</code> keeps names, <code>RunRequest</code> keeps one name.",
    "refs": [
     "src/repl/parser/mod.rs#pub(crate) fn parse_command",
     "src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest",
@@ -107,7 +108,7 @@
    "name": "Cmd",
    "tech": "Rust",
    "blurb": "Creates, lists (filtered), sends and deletes requests in the workspace.",
-   "desc": "<code>create_request</code> builds a <code>Request</code> and saves it. <code>get_requests</code> reads every row and keeps names containing any filter (<code>matches_any</code>). <code>run_request</code> loads one by name (<code>RequestNotFound</code> if none), refuses with <code>MissingVariables</code> while any of its variables has no value, then builds it with <code>to_reqwest</code>, sends it, and returns an <code>Exchange</code>. <code>delete_requests</code> runs one <code>DELETE</code> per name and prints <code>[!] No request with name</code> for each that removed no row.",
+   "desc": "<code>create_request</code> builds a <code>Request</code> and saves it; a UTF-8 body becomes a payload with variables, anything else raw bytes. <code>get_requests</code> reads every row and keeps names containing any filter (<code>matches_any</code>). <code>run_request</code> loads one by name (<code>RequestNotFound</code> if none), refuses with <code>MissingVariables</code> while any of its variables has no value, then builds it with <code>to_reqwest</code>, sends it, and returns an <code>Exchange</code>. <code>delete_requests</code> runs one <code>DELETE</code> per name and prints <code>[!] No request with name</code> for each that removed no row.",
    "refs": [
     "src/cmd/mod.rs#pub(crate) async fn create_request",
     "src/cmd/mod.rs#pub(crate) async fn delete_requests",
@@ -157,12 +158,13 @@
    "kind": "component",
    "name": "ReplState",
    "tech": "Rust",
-   "blurb": "Current workspace and environment; the env's variable names and values.",
-   "desc": "<code>variables()</code> returns the distinct variable names defined in the current environment; <code>variable_values()</code> maps each name to its value, the newest row winning. Both are empty when no environment is set.",
+   "blurb": "Current workspace and environment; the env's variable names, values and secrets.",
+   "desc": "<code>variables()</code> returns the distinct variable names defined in the current environment; <code>variable_values()</code> maps each name to its value, the newest row winning; <code>secret_values()</code> lists the values of its secret variables. All are empty when no environment is set.",
    "refs": [
     "src/repl/state.rs#pub(super) struct ReplState",
     "src/repl/state.rs#pub(super) async fn variables",
-    "src/repl/state.rs#pub(super) async fn variable_values"
+    "src/repl/state.rs#pub(super) async fn variable_values",
+    "src/repl/state.rs#pub(super) async fn secret_values"
    ]
   },
   "k_highlight": {
@@ -240,7 +242,7 @@
     "name, url: String",
     "method: Method",
     "headers: Vec<(String, String)>",
-    "body: Option<String> (-d text, or @FILE's contents)"
+    "body: Option<Vec<u8>> (-d text, or @FILE's bytes)"
    ],
    "refs": [
     "src/cmd/mod.rs#pub(crate) struct CreateRequestArgs"
@@ -266,7 +268,7 @@
    "kind": "table",
    "name": "RequestBody",
    "tech": "Rust enum",
-   "blurb": "Raw bytes (no REPL path), or text with variables (-d).",
+   "blurb": "Raw bytes (-d @FILE that isn't UTF-8), or text with variables.",
    "rows": [
     "Blob(Vec<u8>) → body_kind raw",
     "Payload(VarString) → body_kind var"
@@ -706,7 +708,7 @@
     {
      "from": "k_execute",
      "to": "k_state",
-     "label": "variables() (p req), variable_values() (run)"
+     "label": "variables() (p req), variable_values(), secret_values() (run)"
     },
     {
      "from": "k_execute",
@@ -1665,8 +1667,19 @@
     },
     {
      "from": "exec",
+     "to": "state",
+     "label": "secret_values()"
+    },
+    {
+     "from": "state",
+     "to": "exec",
+     "label": "values of dev's secret variables",
+     "reply": true
+    },
+    {
+     "from": "exec",
      "to": "user",
-     "label": "> GET http://api/7, < 200 OK, headers dimmed, body (JSON pretty)",
+     "label": "> GET http://api/7, < 200 OK, headers dimmed, body (JSON pretty), secrets as *****",
      "reply": true
     }
    ]
@@ -1903,16 +1916,16 @@
  ],
  "findings": [
   {
-   "kind": "gap",
-   "title": "run prints secret values",
-   "detail": "print_exchange echoes the URL and every header after substitution, so a variable made with c var --secret (an API token in a header, say) is printed in the > lines. The c var help says secret variables will not be printed to the screen.",
+   "kind": "note",
+   "title": "run masks secrets by their text",
+   "detail": "print_exchange replaces every value of a c var --secret variable in the current environment with ***** on each line it prints, sent and received, body included. It matches the plain text, so a secret the URL parser percent-encoded (one with a space, say) still shows in its encoded form.",
    "element": "k_execute",
    "view": "components"
   },
   {
-   "kind": "gap",
-   "title": "A body can only be text",
-   "detail": "-d @FILE reads the file with read_to_string, so a binary file fails with could not read … (invalid UTF-8), and the body is stored as a var payload. RequestBody::Blob and Request::body_raw still have no REPL path.",
+   "kind": "note",
+   "title": "A binary body has no variables",
+   "detail": "-d @FILE reads the file's bytes. Valid UTF-8 is stored as a var payload whose {variables} are filled in; anything else is stored raw and sent byte for byte, with no substitution and no effect on readiness.",
    "element": "t_body",
    "view": "code-data"
   },
