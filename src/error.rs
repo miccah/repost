@@ -36,6 +36,9 @@ pub enum Error {
     #[error("no request with name: '{0}'")]
     RequestNotFound(String),
 
+    #[error("no variable has environment: '{0}'")]
+    EnvironmentNotFound(String),
+
     #[error("no value in this environment for: {0}")]
     MissingVariables(String),
 

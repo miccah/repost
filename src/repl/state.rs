@@ -1,7 +1,7 @@
 use super::ReplConfig;
 use crate::db::models::Environment;
 use crate::db::Db;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use colored::Colorize;
 use std::collections::{HashMap, HashSet};
 
@@ -58,12 +58,22 @@ impl ReplState {
             self.env = None;
             return Ok(());
         };
-        let _: bool = sqlx::query_scalar("SELECT 1 FROM variables WHERE env = ? LIMIT 1")
-            .bind(cand.as_ref())
-            .fetch_one(self.db.pool())
-            .await?;
+        if !self.has_environment(cand).await? {
+            return Err(Error::EnvironmentNotFound(cand.name.clone()));
+        }
         self.env = env;
         Ok(())
+    }
+
+    /// Whether some variable in the workspace has `env`, which is what
+    /// makes an environment exist.
+    async fn has_environment(&self, env: &Environment) -> Result<bool> {
+        let found: Option<bool> =
+            sqlx::query_scalar("SELECT 1 FROM variables WHERE env = ? LIMIT 1")
+                .bind(env.as_ref())
+                .fetch_optional(self.db.pool())
+                .await?;
+        Ok(found.is_some())
     }
 
     pub(super) async fn variables(&self) -> Result<HashSet<String>> {
@@ -119,5 +129,43 @@ impl ReplState {
             .into_iter()
             .map(|db| Db::name_of(&db.to_string_lossy()).to_owned())
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::db::models::Variable;
+
+    async fn state() -> ReplState {
+        ReplState {
+            db: Db::new_isolated().await,
+            conf: ReplConfig {
+                data_dir: std::env::temp_dir(),
+            },
+            env: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn set_environment_needs_a_variable() {
+        let mut state = state().await;
+        Variable::new("token", "dev", "abc", false, "user")
+            .save(state.db.pool())
+            .await
+            .expect("save variable");
+
+        let err = state.set_environment(Some("nope".into())).await;
+        assert!(matches!(err, Err(Error::EnvironmentNotFound(e)) if e == "nope"));
+        assert_eq!(state.env, None);
+
+        state
+            .set_environment(Some("dev".into()))
+            .await
+            .expect("set dev");
+        assert_eq!(state.env, Some("dev".into()));
+        let err = state.set_environment(Some("nope".into())).await;
+        assert!(err.is_err());
+        assert_eq!(state.env, Some("dev".into()), "unchanged on error");
     }
 }
