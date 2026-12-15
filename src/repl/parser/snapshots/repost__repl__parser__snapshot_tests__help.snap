@@ -164,6 +164,8 @@ Send a named HTTP request
 
     Send a request and print the response. Its {variables} are replaced by their
     values in the current environment, and every variable it uses must have one.
+    A variable with several values sends one request per value, pairing the i-th
+    values and starting shorter lists over.
 
 USAGE:
     run <name>

@@ -5,7 +5,7 @@ use crate::db::{
 };
 use crate::error::{Error, Result};
 use reqwest::{Method, StatusCode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 pub(crate) struct Cmd<'db> {
@@ -30,13 +30,15 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    /// Send the request named in `args`, with its {variables} replaced by
-    /// `values`, and return what went out and what came back.
+    /// Send the request named in `args` once for each set of `values` its
+    /// {variables} take (see `value_sets`), handing each exchange to
+    /// `on_exchange` as it completes. Stops at the first failure.
     pub(crate) async fn run_request(
         &self,
         args: RunRequestArgs,
-        values: &HashMap<String, String>,
-    ) -> Result<Exchange> {
+        values: &HashMap<String, Vec<String>>,
+        mut on_exchange: impl FnMut(Exchange),
+    ) -> Result<()> {
         let req = db::query_as_request!(
             sqlx::query_as("SELECT * FROM requests WHERE name = ?")
                 .bind(&args.name)
@@ -46,30 +48,24 @@ impl<'db> Cmd<'db> {
         .pop()
         .ok_or(Error::RequestNotFound(args.name))?;
 
-        let mut missing: Vec<_> = req
-            .input_variables()
-            .into_iter()
-            .filter(|var| !values.contains_key(*var))
-            .collect();
-        if !missing.is_empty() {
-            missing.sort_unstable();
-            return Err(Error::MissingVariables(missing.join(", ")));
-        }
-
+        let sets = value_sets(&req.input_variables(), values)?;
         let client = reqwest::Client::builder().timeout(TIMEOUT).build()?;
-        let request = req.to_reqwest(&client, values).build()?;
-        let sent = Sent {
-            method: request.method().clone(),
-            url: request.url().to_string(),
-            headers: header_pairs(request.headers()),
-        };
-        let resp = client.execute(request).await?;
-        Ok(Exchange {
-            sent,
-            status: resp.status(),
-            headers: header_pairs(resp.headers()),
-            body: resp.bytes().await?.to_vec(),
-        })
+        for values in sets {
+            let request = req.to_reqwest(&client, &values).build()?;
+            let sent = Sent {
+                method: request.method().clone(),
+                url: request.url().to_string(),
+                headers: header_pairs(request.headers()),
+            };
+            let resp = client.execute(request).await?;
+            on_exchange(Exchange {
+                sent,
+                status: resp.status(),
+                headers: header_pairs(resp.headers()),
+                body: resp.bytes().await?.to_vec(),
+            });
+        }
+        Ok(())
     }
 
     pub(crate) async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
@@ -187,6 +183,35 @@ pub(crate) struct Sent {
     pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
+}
+
+/// One value per name in `names` for each request to send. A name may
+/// have several values: there are as many requests as the longest list,
+/// the i-th taking each name's i-th value, with shorter lists starting
+/// over. Every name needs at least one value.
+fn value_sets(
+    names: &HashSet<&str>,
+    values: &HashMap<String, Vec<String>>,
+) -> Result<Vec<HashMap<String, String>>> {
+    let mut missing: Vec<_> = names
+        .iter()
+        .filter(|name| values.get(**name).is_none_or(Vec::is_empty))
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        return Err(Error::MissingVariables(missing.join(", ")));
+    }
+    let lists: Vec<(&str, &Vec<String>)> = names.iter().map(|n| (*n, &values[*n])).collect();
+    let count = lists.iter().map(|(_, vs)| vs.len()).max().unwrap_or(1);
+    Ok((0..count)
+        .map(|i| {
+            lists
+                .iter()
+                .map(|(name, vs)| (name.to_string(), vs[i % vs.len()].clone()))
+                .collect()
+        })
+        .collect())
 }
 
 fn header_pairs(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
@@ -397,18 +422,19 @@ mod test {
             .save(db.pool())
             .await
             .expect("save request");
-        let values = [("id", "7"), ("token", "abc"), ("name", "ann")]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+        let values = values(&[("id", &["7"]), ("token", &["abc"]), ("name", &["ann"])]);
 
         let args = RunRequestArgs {
             name: String::from("create-user"),
         };
-        let x = Cmd::new(&db)
-            .run_request(args, &values)
+        let mut got = Vec::new();
+        Cmd::new(&db)
+            .run_request(args, &values, |x| got.push(x))
             .await
             .expect("run request");
+        let [x] = &got[..] else {
+            panic!("one exchange: {got:?}");
+        };
         assert_eq!(x.status, StatusCode::CREATED);
         assert_eq!(x.body, b"ok");
         assert_eq!(x.sent.url, format!("{base}/users/7"));
@@ -431,9 +457,34 @@ mod test {
             name: name.to_string(),
         };
 
-        let err = cmd.run_request(run("nope"), &HashMap::new()).await;
+        let none = HashMap::new();
+        let err = cmd.run_request(run("nope"), &none, drop).await;
         assert!(matches!(err, Err(Error::RequestNotFound(n)) if n == "nope"));
-        let err = cmd.run_request(run("get-user"), &HashMap::new()).await;
+        let err = cmd.run_request(run("get-user"), &none, drop).await;
         assert!(matches!(err, Err(Error::MissingVariables(v)) if v == "b, id"));
+    }
+
+    fn values(pairs: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        pairs
+            .iter()
+            .map(|(k, vs)| (k.to_string(), vs.iter().map(|v| v.to_string()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn value_sets_pair_values_and_start_over() {
+        let all = values(&[("a", &["1", "2", "3"]), ("b", &["x", "y"]), ("c", &["k"])]);
+        let names = HashSet::from(["a", "b"]);
+        let sets = value_sets(&names, &all).expect("value sets");
+        let got: Vec<_> = sets.iter().map(|s| (&*s["a"], &*s["b"])).collect();
+        assert_eq!(got, [("1", "x"), ("2", "y"), ("3", "x")]);
+        assert!(sets.iter().all(|s| s.len() == 2), "only the names asked");
+
+        let sets = value_sets(&HashSet::new(), &all).expect("no names");
+        assert_eq!(sets, [HashMap::new()], "one request with no variables");
+
+        let empty = values(&[("a", &[])]);
+        let err = value_sets(&HashSet::from(["a"]), &empty);
+        assert!(matches!(err, Err(Error::MissingVariables(v)) if v == "a"));
     }
 }

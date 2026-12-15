@@ -101,9 +101,9 @@ impl ReplState {
         })
     }
 
-    /// Values of the variables in the current environment, by name. The
-    /// newest wins when a name has several. Empty with no environment.
-    pub(super) async fn variable_values(&self) -> Result<HashMap<String, String>> {
+    /// Every value of each variable in the current environment, oldest
+    /// first. Empty with no environment.
+    pub(super) async fn variable_values(&self) -> Result<HashMap<String, Vec<String>>> {
         let Some(env) = &self.env else {
             return Ok(HashMap::new());
         };
@@ -112,10 +112,13 @@ impl ReplState {
                 .bind(&env.name)
                 .fetch_all(self.db.pool())
                 .await?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect())
+        let mut values: HashMap<String, Vec<String>> = HashMap::new();
+        for (name, value) in rows {
+            if let Some(value) = value {
+                values.entry(name).or_default().push(value);
+            }
+        }
+        Ok(values)
     }
 
     /// Values of the secret variables in the current environment, to keep

@@ -75,8 +75,15 @@ impl Repl {
             }
             Command::RunRequest(args) => {
                 let values = self.state.variable_values().await?;
-                let exchange = cmd.run_request(args.into(), &values).await?;
-                print_exchange(&exchange, &self.state.secret_values().await?);
+                let secrets = self.state.secret_values().await?;
+                let mut first = true;
+                cmd.run_request(args.into(), &values, |exchange| {
+                    if !std::mem::take(&mut first) {
+                        println!();
+                    }
+                    print_exchange(&exchange, &secrets);
+                })
+                .await?;
             }
             Command::PrintRequests(args) => {
                 let existing_variables = self.state.variables().await?;
