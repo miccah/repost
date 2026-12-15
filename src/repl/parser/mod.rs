@@ -200,7 +200,8 @@ commands!(
         help: "Create a variable for an environment",
         long_help: "Create variables for environments. Names matching those found in \
             requests will be substituted for the value in the current environment. \
-            Variables marked as secret will not be printed to the screen.",
+            Variables marked as secret will not be printed to the screen. Tab offers \
+            another environment's secret as a stand-in, *****#ID, which copies it.",
         args: [Name: "Name of the variable"],
         opts: [],
         flags: [Secret],

@@ -1,14 +1,18 @@
 use rustyline::completion::{Completer, Pair};
+use rustyline::highlight::Highlighter;
 use rustyline::history::DefaultHistory;
 use rustyline::{
     error::ReadlineError, CompletionType, Config, Context, EditMode, Editor, ExternalPrinter,
-    Helper, Highlighter, Hinter, Result as ReadlineResult, Validator,
+    Helper, Hinter, Result as ReadlineResult, Validator,
 };
 
 use super::state::ReplState;
+use crate::cmd;
 use crate::db;
 use crate::error::Result;
 use crate::repl::parser::{self, ArgKey, CommandKind, Expect, Matches, OptKey};
+use colored::{Color, Colorize};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::iter;
@@ -86,11 +90,42 @@ impl LineReader {
     }
 }
 
-#[derive(Helper, Validator, Highlighter, Hinter)]
+#[derive(Helper, Validator, Hinter)]
 struct CommandCompleter {
     state: ReplState,
     /// Reports a failed smart completion as soon as Tab is pressed.
     printer: Printer,
+}
+
+impl Highlighter for CommandCompleter {
+    /// Color a secret's stand-in in the list by its row, so different
+    /// secrets look different and the same one always looks the same.
+    fn highlight_candidate<'c>(
+        &self,
+        candidate: &'c str,
+        _completion: CompletionType,
+    ) -> Cow<'c, str> {
+        let Some((env, value)) = candidate.split_once('=') else {
+            return Cow::Borrowed(candidate);
+        };
+        match cmd::stand_in_id(value) {
+            Some(id) => Cow::Owned(format!("{env}={}", value.color(stand_in_color(id)))),
+            None => Cow::Borrowed(candidate),
+        }
+    }
+}
+
+/// The color of the stand-in for row `id`.
+fn stand_in_color(id: i64) -> Color {
+    const COLORS: [Color; 6] = [
+        Color::Cyan,
+        Color::Magenta,
+        Color::Yellow,
+        Color::Blue,
+        Color::Green,
+        Color::Red,
+    ];
+    COLORS[id.rem_euclid(COLORS.len() as i64) as usize]
 }
 
 /// For a terminal rustyline can't make an external printer for. Output may
@@ -317,16 +352,22 @@ impl CommandCompleter {
                     Some((env, _)) => {
                         // Values other environments give this name, keeping
                         // the env= already typed so the replacement and the
-                        // prefix filter both see the whole word.
-                        Ok(sqlx::query_scalar::<_, String>(
-                            "SELECT DISTINCT value FROM variables WHERE name = ?1 AND env != ?2",
+                        // prefix filter both see the whole word. A secret
+                        // is offered as a stand-in, never as its text.
+                        Ok(sqlx::query_as::<_, (i64, String, bool)>(
+                            "SELECT MIN(id), value, is_secret FROM variables
+                                WHERE name = ?1 AND env != ?2 AND value IS NOT NULL
+                                GROUP BY value, is_secret ORDER BY MIN(id)",
                         )
                         .bind(name)
                         .bind(env)
                         .fetch_all(self.state.db.pool())
                         .await?
                         .into_iter()
-                        .map(|value| SmartCompletion::default(format!("{env}={value}")))
+                        .map(|(id, value, secret)| {
+                            let value = if secret { cmd::stand_in(id) } else { value };
+                            SmartCompletion::default(format!("{env}={value}"))
+                        })
                         .collect())
                     }
                 }
@@ -629,6 +670,34 @@ mod test {
         );
         assert_eq!(complete(&c, "c var api_key prod=x"), ["prod=xyz "]);
         assert_eq!(complete(&c, "c var api_key dev="), ["dev=xyz "]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn secret_values_complete_as_stand_ins() {
+        let (c, _) = completer().await;
+        add_var(&c, "token", "dev", "plain").await;
+        for env in ["stage", "qa"] {
+            Variable::new("token", env, "hunter2", true, "user")
+                .save(c.state.db.pool())
+                .await
+                .expect("save variable");
+        }
+        // One stand-in for the same secret in two environments, from the
+        // first row that has it.
+        assert_eq!(
+            complete(&c, "c var token prod="),
+            ["prod=*****#2 ", "prod=plain "]
+        );
+        // Color is off without a terminal, so compare with the same call.
+        assert_eq!(
+            c.highlight_candidate("prod=*****#2", CompletionType::List),
+            format!("prod={}", "*****#2".color(stand_in_color(2)))
+        );
+        assert_ne!(stand_in_color(2), stand_in_color(3));
+        assert_eq!(
+            c.highlight_candidate("prod=plain", CompletionType::List),
+            "prod=plain"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

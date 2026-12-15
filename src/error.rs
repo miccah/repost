@@ -39,6 +39,9 @@ pub enum Error {
     #[error("no variable has environment: '{0}'")]
     EnvironmentNotFound(String),
 
+    #[error("'{0}' doesn't stand for a secret value of '{1}'")]
+    SecretNotFound(String, String),
+
     #[error("no value in this environment for: {0}")]
     MissingVariables(String),
 

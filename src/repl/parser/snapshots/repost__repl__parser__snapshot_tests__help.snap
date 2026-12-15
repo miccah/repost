@@ -44,7 +44,8 @@ Create a variable for an environment
 
     Create variables for environments. Names matching those found in requests
     will be substituted for the value in the current environment. Variables
-    marked as secret will not be printed to the screen.
+    marked as secret will not be printed to the screen. Tab offers another
+    environment's secret as a stand-in, *****#ID, which copies it.
 
 USAGE:
     create variable [OPTIONS] <name> <env>=<value>...

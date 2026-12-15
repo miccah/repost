@@ -89,12 +89,42 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
+    /// Save a value of `args.name` for each environment. A `stand_in`
+    /// value is swapped for the secret it stands for, and the copy is
+    /// secret too. Nothing is saved if a stand-in doesn't resolve.
     pub(crate) async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
+        let mut vars = Vec::new();
         for (env, val) in args.env_vals {
-            let var = Variable::new(&args.name, env, val, args.is_secret, &args.source);
+            let (value, is_secret) = match stand_in_id(&val) {
+                Some(id) => (self.secret_behind(&args.name, id, val).await?, true),
+                None => (val, args.is_secret),
+            };
+            vars.push(Variable::new(
+                &args.name,
+                env,
+                value,
+                is_secret,
+                &args.source,
+            ));
+        }
+        for var in vars {
             var.save(self.db.pool()).await?;
         }
         Ok(())
+    }
+
+    /// The value of secret row `id` of variable `name`.
+    async fn secret_behind(&self, name: &str, id: i64, stand_in: String) -> Result<String> {
+        let value: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT value FROM variables WHERE id = ? AND name = ? AND is_secret",
+        )
+        .bind(id)
+        .bind(name)
+        .fetch_optional(self.db.pool())
+        .await?;
+        value
+            .flatten()
+            .ok_or_else(|| Error::SecretNotFound(stand_in, name.to_string()))
     }
 
     pub(crate) async fn delete_requests(&self, args: DeleteRequestsArgs) -> Result<()> {
@@ -230,6 +260,21 @@ pub(crate) struct Value {
 
 /// What a secret is printed as.
 pub(crate) const MASK: &str = "*****";
+
+/// What Tab offers in place of the secret value in row `id`, so it can be
+/// copied without being shown. The same row always gets the same one.
+pub(crate) fn stand_in(id: i64) -> String {
+    format!("{MASK}#{id}")
+}
+
+/// The row a `stand_in` points at, if `text` is one.
+pub(crate) fn stand_in_id(text: &str) -> Option<i64> {
+    let id = text.strip_prefix(MASK)?.strip_prefix('#')?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    id.parse().ok()
+}
 
 /// `req` as sent with `set`, each secret shown as `MASK` where it was
 /// used. Secrets are filled in as markers that URL and header encoding
@@ -421,6 +466,66 @@ mod test {
             .await
             .expect("get environments");
         assert_eq!(envs, ["prod"]);
+    }
+
+    #[tokio::test]
+    async fn create_variable_from_a_stand_in() {
+        let db = Db::new_isolated().await;
+        let cmd = Cmd::new(&db);
+        Variable::new("token", "dev", "hunter2", true, "user")
+            .save(db.pool())
+            .await
+            .expect("save secret");
+        Variable::new("id", "dev", "7", false, "user")
+            .save(db.pool())
+            .await
+            .expect("save plain");
+        let create = |name: &str, pairs: &[(&str, &str)]| CreateVariableArgs {
+            name: name.to_string(),
+            env_vals: pairs
+                .iter()
+                .map(|(e, v)| (e.to_string(), v.to_string()))
+                .collect(),
+            is_secret: false,
+            source: String::from("user"),
+        };
+        let rows = || async {
+            let rows: Vec<(String, String, String, bool)> =
+                sqlx::query_as("SELECT name, env, value, is_secret FROM variables ORDER BY id")
+                    .fetch_all(db.pool())
+                    .await
+                    .expect("select");
+            rows
+        };
+
+        cmd.create_variable(create("token", &[("prod", "*****#1")]))
+            .await
+            .expect("copy the secret");
+        let copied = rows().await.pop().expect("a row");
+        assert_eq!(
+            copied,
+            ("token".into(), "prod".into(), "hunter2".into(), true)
+        );
+
+        // Not a secret, not this variable's, or no such row: nothing saved.
+        for (name, stand_in) in [("id", "*****#2"), ("id", "*****#1"), ("token", "*****#9")] {
+            let err = cmd
+                .create_variable(create(name, &[("qa", "x"), ("stage", stand_in)]))
+                .await;
+            assert!(matches!(err, Err(Error::SecretNotFound(..))), "{err:?}");
+        }
+        assert_eq!(rows().await.len(), 3);
+    }
+
+    #[test]
+    fn stand_ins() {
+        assert_eq!(stand_in(12), "*****#12");
+        assert_eq!(stand_in_id("*****#12"), Some(12));
+        for text in [
+            "*****", "*****#", "*****#+1", "****#1", "x*****#1", "*****#1a",
+        ] {
+            assert_eq!(stand_in_id(text), None, "{text}");
+        }
     }
 
     #[tokio::test]
