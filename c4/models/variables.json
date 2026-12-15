@@ -3,10 +3,10 @@
   "feature": {
     "name": "Variables",
     "slug": "variables",
-    "summary": "Named values per environment, created with create variable, listed with print variables, scoped by set environment, filled into a request's {variables} when it's listed or run, masked when secret, and deleted with delete variables.",
+    "summary": "Named values per environment, created with create variable, listed with print variables, scoped by set environment, filled into a request's {variables} when it's listed or run, shown as a random colored [id] when secret, and deleted with delete variables.",
     "state": "Rewrite in progress on refactor/rewrite: create, print, set env, delete, one request per value, and masking work; response-into-variable actions aren't wired in.",
     "repo": "miccah/repost",
-    "built_from": "81b9f65"
+    "built_from": "98a31dc"
   },
   "elements": {
     "user": {
@@ -49,10 +49,11 @@
       "kind": "db",
       "name": "Workspace database",
       "tech": "SQLite via sqlx (<ws>.db or in-memory playground)",
-      "blurb": "One variables row per create variable name and env; environments are its env column.",
+      "blurb": "One variables row per create variable name and env; environments are its env column; a secrets row per distinct secret value.",
       "refs": [
         "src/db/mod.rs#pub(crate) struct Db",
-        "src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables"
+        "src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables",
+        "src/db/mod.rs#CREATE TABLE IF NOT EXISTS secrets"
       ]
     },
     "k_reader": {
@@ -70,7 +71,7 @@
       "name": "Repl::execute",
       "tech": "Rust",
       "blurb": "Dispatches variable and environment commands; prints each exchange run sends.",
-      "desc": "Routes <code>create variable</code> and the print commands to <code>Cmd</code>, and <code>set environment</code> to <code>ReplState</code>. <code>delete variables</code> goes to <code>Cmd</code> with the current environment, then <code>ReplState</code> forgets the environment if no variable has it anymore. For <code>run</code> it fetches every value of each name, with <code>is_secret</code>, from <code>ReplState</code>, and <code>Cmd::run_request</code> calls it back once per request sent. <code>print_exchange</code> prints the sent lines as given (already masked) and masks the response by the secret values that request sent. <code>print requests</code> greens the names whose variables are all defined.",
+      "desc": "Routes <code>create variable</code> and the print commands to <code>Cmd</code>, and <code>set environment</code> to <code>ReplState</code>. <code>delete variables</code> goes to <code>Cmd</code> with the current environment, then <code>ReplState</code> forgets the environment if no variable has it anymore. For <code>run</code> it fetches every value of each name, with <code>is_secret</code>, from <code>ReplState</code>, and <code>Cmd::run_request</code> calls it back once per request sent. <code>print_exchange</code> prints the sent lines as given (already masked) and masks the response by the secret values that request sent, as their tags; a dimmed line stays dim after a tag. <code>print requests</code> greens the names whose variables are all defined.",
       "refs": [
         "src/repl/mod.rs#pub async fn execute",
         "src/repl/mod.rs#Command::CreateVariable(args)",
@@ -79,7 +80,8 @@
         "src/repl/mod.rs#Command::PrintEnvironments(args)",
         "src/repl/mod.rs#Command::SetEnvironment(args)",
         "src/repl/mod.rs#Command::RunRequest(args)",
-        "src/repl/mod.rs#fn print_exchange"
+        "src/repl/mod.rs#fn print_exchange",
+        "src/repl/mod.rs#fn dim(line: &str)"
       ]
     },
     "k_parser": {
@@ -102,19 +104,18 @@
       "kind": "component",
       "name": "Cmd",
       "tech": "Rust",
-      "blurb": "Inserts (resolving stand-ins), lists, deletes in the env; sends a request per value set.",
-      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. A value that is a stand-in, <code>*****#ID</code>, is swapped for the value of secret row ID of the same name, and saved as secret; if any doesn't resolve, nothing is saved (<code>SecretNotFound</code>). <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up ids with <code>(name = ?1 OR id = ?1)</code>, in the current environment when one is set, prints <code>[!] No variable with name or ID</code> (naming the environment) when none match, returns a failed lookup as the error, and deletes by id. <code>run_request</code> makes one value set per request with <code>value_sets</code>: as many as the longest list, the i-th values paired, shorter lists looping. For each it builds the request, and builds it again with markers for the secrets to get the masked sent lines (<code>masked_sent</code>), masking the whole URL when a secret shapes it so the markers don't parse.",
+      "blurb": "Inserts (copying secrets by tag), lists, deletes in the env; sends a request per value set.",
+      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. A value that is a secret's tag, <code>[f38ec0]</code>, is swapped for that secret's value, from any variable, and saved as secret; if any tag isn't a secret's, nothing is saved (<code>SecretNotFound</code>). <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up ids with <code>(name = ?1 OR id = ?1)</code>, in the current environment when one is set, prints <code>[!] No variable with name or ID</code> (naming the environment) when none match, returns a failed lookup as the error, deletes by id, and prunes secrets no variable has anymore. <code>run_request</code> makes one value set per request with <code>value_sets</code>: as many as the longest list, the i-th values paired, shorter lists looping. For each it builds the request, and builds it again with markers for the secrets to get the sent lines with each secret's tag where it was used (<code>masked_sent</code>); a URL the markers don't parse, because a secret shapes it, shows as the tags of the secrets it uses. <code>get_variables</code> joins each secret row to its ID.",
       "refs": [
         "src/cmd/mod.rs#pub(crate) async fn create_variable",
         "src/cmd/mod.rs#pub(crate) async fn delete_variables",
         "src/cmd/mod.rs#pub(crate) async fn get_variables",
         "src/cmd/mod.rs#pub(crate) async fn get_environments",
         "src/cmd/mod.rs#pub(crate) fn matches_any",
-        "src/cmd/mod.rs#async fn secret_behind",
-        "src/cmd/mod.rs#pub(crate) fn stand_in_id",
         "src/cmd/mod.rs#fn value_sets<T: Clone>",
         "src/cmd/mod.rs#fn masked_sent",
-        "src/cmd/mod.rs#pub(crate) fn mask_secrets"
+        "src/cmd/mod.rs#pub(crate) fn mask_secrets",
+        "src/cmd/mod.rs#pub(crate) struct Secret"
       ]
     },
     "k_state": {
@@ -137,23 +138,25 @@
       "kind": "component",
       "name": "Tables",
       "tech": "comfy_table",
-      "blurb": "print variables with secrets as *****; print environments with the current one green.",
+      "blurb": "print variables with each secret as its colored [id]; print environments with the current one green.",
       "refs": [
         "src/db/models/format.rs#impl DisplayTable for super::Variable",
-        "src/repl/mod.rs#struct RowHighlighter"
+        "src/repl/mod.rs#struct RowHighlighter",
+        "src/db/models/format.rs#super::secret::tag_cell(id)"
       ]
     },
     "k_variable": {
       "kind": "component",
       "name": "Variable",
       "tech": "Rust model",
-      "blurb": "One value of a name in an env; a name may have many. INSERT, or UPDATE by id.",
+      "blurb": "One value of a name in an env; a name may have many. INSERT, or UPDATE by id; a secret registers its value.",
       "desc": "<code>Variable::new</code> leaves <code>id</code> empty, so <code>save</code> always INSERTs: a second <code>create variable</code> for the same name and env adds a value, on purpose. The UPDATE path is unused. Rows decode with an infallible <code>From</code>, so none are dropped.",
       "refs": [
         "src/db/models/variable.rs#pub(crate) struct Variable {",
         "src/db/models/variable.rs#pub(crate) async fn save",
         "src/db/models/variable.rs#impl From<DbVariable> for Variable",
-        "src/db/mod.rs#macro_rules! query_as_variable"
+        "src/db/mod.rs#macro_rules! query_as_variable",
+        "src/db/models/variable.rs#super::secret::register(pool, value)"
       ]
     },
     "k_request": {
@@ -183,14 +186,15 @@
       "kind": "component",
       "name": "Variable completers",
       "tech": "rustyline Completer",
-      "blurb": "Tab: names from requests, env= keys, other envs' values (secrets as stand-ins), envs, names, IDs.",
-      "desc": "<code>create variable</code>: names are the {variables} of stored requests; then <code>env=</code> for environments without this name (plus the current one); after <code>env=</code>, the values other environments give this name, a secret as the stand-in <code>*****#ID</code> of the first row with that value, colored by ID in the list (<code>highlight_candidate</code>). <code>delete variables</code>: names, or IDs with <code>name (env)</code> notes once a digit is typed, only from the current environment when one is set. <code>set environment</code>: every environment but the current one.",
+      "blurb": "Tab: names from requests, env= keys, other envs' values (secrets as [id]), envs, names, IDs; colors [id] in the line.",
+      "desc": "<code>create variable</code>: names are the {variables} of stored requests; then <code>env=</code> for environments without this name (plus the current one); after <code>env=</code>, the values other environments give this name, a secret as its tag <code>[f38ec0]</code>, colored in the list (<code>highlight_candidate</code>). <code>delete variables</code>: names, or IDs with <code>name (env)</code> notes once a digit is typed, only from the current environment when one is set. <code>set environment</code>: every environment but the current one. While typing, a tag that is a secret's in the workspace is colored in the line (<code>highlight</code>, querying the IDs whenever the line holds a <code>[</code>).",
       "refs": [
         "src/repl/line_reader.rs#async fn create_variable(",
         "src/repl/line_reader.rs#async fn delete_variables(",
         "src/repl/line_reader.rs#async fn set_environment(&self, cursor: Expect)",
         "src/repl/line_reader.rs#fn highlight_candidate",
-        "src/repl/line_reader.rs#fn stand_in_color"
+        "src/repl/line_reader.rs#fn highlight<'l>",
+        "src/repl/line_reader.rs#fn color_tags"
       ]
     },
     "t_args": {
@@ -224,7 +228,8 @@
         "value: Option<String>",
         "is_secret: bool",
         "source: String",
-        "timestamp: DateTime<Local>"
+        "timestamp: DateTime<Local>",
+        "secret_id: Option<String> (where joined)"
       ]
     },
     "t_dbvariable": {
@@ -241,7 +246,8 @@
         "value: Option<String>",
         "is_secret: bool",
         "source: String",
-        "timestamp"
+        "timestamp",
+        "secret_id: Option<String> (sqlx default)"
       ]
     },
     "t_variables": {
@@ -356,7 +362,7 @@
       "name": "A row with name in env?",
       "blurb": "One or more values, oldest first; create variable adds one each time.",
       "refs": [
-        "src/repl/state.rs#SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id"
+        "src/repl/state.rs#SELECT v.name, v.value, s.id FROM variables v"
       ]
     },
     "v_missing": {
@@ -378,18 +384,19 @@
     "v_secret": {
       "kind": "decision",
       "name": "Is the value sent a secret row's?",
-      "blurb": "Each value carries its own row's is_secret.",
+      "blurb": "Each value carries its secret's ID, joined from secrets.",
       "refs": [
-        "src/repl/state.rs#SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id"
+        "src/repl/state.rs#SELECT v.name, v.value, s.id FROM variables v"
       ]
     },
     "v_masked": {
       "kind": "result",
-      "name": "Printed as *****",
-      "blurb": "Sent as is. Masked where it was used in the URL and headers, encoded or not (the whole URL if it shapes it); in the response, wherever its text shows.",
+      "name": "Printed as [id]",
+      "blurb": "Sent as is. Its colored tag where it was used in the URL and headers, encoded or not (the tags alone if it shapes the URL); in the response, wherever its text shows.",
       "refs": [
         "src/cmd/mod.rs#fn masked_sent",
-        "src/cmd/mod.rs#pub(crate) fn mask_secrets"
+        "src/cmd/mod.rs#pub(crate) fn mask_secrets",
+        "src/db/models/secret.rs#pub(crate) fn colored_tag"
       ]
     },
     "v_plain": {
@@ -410,7 +417,37 @@
       ],
       "rows": [
         "text: String",
-        "secret: bool"
+        "secret: Option<String> (the secret's ID)"
+      ]
+    },
+    "k_secret": {
+      "kind": "component",
+      "name": "Secrets",
+      "tech": "Rust, SQLite",
+      "blurb": "A random 6-hex ID per distinct secret value; renders it as [id] on the ID's color.",
+      "desc": "<code>register</code> gives a value its ID on first save as a secret, retrying a taken one; <code>register_all</code> covers workspaces made before IDs. <code>value_of</code> resolves an ID, <code>prune</code> drops values no secret variable has. <code>colored_tag</code> and <code>tag_cell</code> show <code>[f38ec0]</code> on <code>#f38ec0</code> with black or white text, falling back to 256 colors without <code>COLORTERM=truecolor</code>, and plain when output isn't colored.",
+      "refs": [
+        "src/db/models/secret.rs#pub(crate) async fn register",
+        "src/db/models/secret.rs#pub(crate) async fn register_all",
+        "src/db/models/secret.rs#pub(crate) async fn value_of",
+        "src/db/models/secret.rs#pub(crate) async fn prune",
+        "src/db/models/secret.rs#fn random_id",
+        "src/db/models/secret.rs#pub(crate) fn parse_tag",
+        "src/db/models/secret.rs#pub(crate) fn colored_tag",
+        "src/db/models/secret.rs#pub(crate) fn tag_cell"
+      ]
+    },
+    "t_secrets": {
+      "kind": "table",
+      "name": "secrets",
+      "tech": "SQLite",
+      "blurb": "id TEXT PK (6 random hex), value UNIQUE. One row per distinct secret value.",
+      "refs": [
+        "src/db/mod.rs#CREATE TABLE IF NOT EXISTS secrets"
+      ],
+      "rows": [
+        "id TEXT PRIMARY KEY",
+        "value TEXT NOT NULL UNIQUE"
       ]
     }
   },
@@ -575,6 +612,11 @@
           "x": 40,
           "y": 1080,
           "w": 1490
+        },
+        {
+          "id": "k_secret",
+          "x": 970,
+          "y": 820
         }
       ],
       "boundaries": [
@@ -736,6 +778,34 @@
           "from": "k_completer",
           "to": "k_state",
           "label": "current env"
+        },
+        {
+          "from": "k_variable",
+          "to": "k_secret",
+          "label": "register on save"
+        },
+        {
+          "from": "k_cmd",
+          "to": "k_secret",
+          "label": "value_of, prune, tags",
+          "layout": {
+            "via": [
+              [
+                520,
+                760
+              ],
+              [
+                1095,
+                760
+              ]
+            ]
+          }
+        },
+        {
+          "from": "k_secret",
+          "to": "c_db",
+          "label": "secrets",
+          "tech": "sqlx"
         }
       ]
     },
@@ -744,7 +814,7 @@
       "level": "code",
       "title": "A variable in memory and on disk",
       "parent": "components",
-      "caption": "Args become one Variable per ENV=VALUE pair, each a new row. An environment is only the env column.",
+      "caption": "Args become one Variable per ENV=VALUE pair, each a new row. An environment is only the env column. A secret's value has a row in secrets with its random ID.",
       "nodes": [
         {
           "id": "t_args",
@@ -778,6 +848,9 @@
         },
         {
           "id": "t_value"
+        },
+        {
+          "id": "t_secrets"
         }
       ],
       "edges": [
@@ -811,6 +884,12 @@
           "from": "t_variables",
           "to": "t_value",
           "label": "variable_values: one per row"
+        },
+        {
+          "from": "t_variables",
+          "to": "t_secrets",
+          "label": "secret value",
+          "tech": "by text"
         }
       ]
     },
@@ -1152,8 +1231,8 @@
     },
     {
       "id": "f-create-stand-in",
-      "title": "Copy a secret by its stand-in",
-      "caption": "create variable token prod=*****#3, after Tab offered it",
+      "title": "Copy a secret by its tag",
+      "caption": "create variable key prod=[f38ec0], after Tab offered it",
       "participants": [
         {
           "key": "user",
@@ -1172,6 +1251,10 @@
           "element": "k_variable"
         },
         {
+          "key": "sec",
+          "element": "k_secret"
+        },
+        {
           "key": "db",
           "element": "c_db"
         }
@@ -1180,7 +1263,7 @@
         {
           "from": "user",
           "to": "exec",
-          "label": "create variable token prod=*****#3, Enter"
+          "label": "create variable key prod=[f38ec0], Enter"
         },
         {
           "from": "exec",
@@ -1189,11 +1272,16 @@
         },
         {
           "from": "cmd",
-          "to": "db",
-          "label": "SELECT value … WHERE id = 3 AND name = token AND is_secret"
+          "to": "sec",
+          "label": "value_of(f38ec0)"
         },
         {
-          "from": "db",
+          "from": "sec",
+          "to": "db",
+          "label": "SELECT value FROM secrets WHERE id = f38ec0"
+        },
+        {
+          "from": "sec",
           "to": "cmd",
           "label": "abc (or none: SecretNotFound, nothing saved)",
           "reply": true
@@ -1201,7 +1289,12 @@
         {
           "from": "cmd",
           "to": "var",
-          "label": "Variable::new(token, prod, abc, secret), save"
+          "label": "Variable::new(key, prod, abc, secret), save"
+        },
+        {
+          "from": "var",
+          "to": "sec",
+          "label": "register(abc): already f38ec0"
         },
         {
           "from": "var",
@@ -1299,7 +1392,7 @@
         {
           "from": "cmd",
           "to": "db",
-          "label": "SELECT * FROM variables"
+          "label": "SELECT v.*, s.id AS secret_id … LEFT JOIN secrets"
         },
         {
           "from": "db",
@@ -1321,7 +1414,7 @@
         {
           "from": "print",
           "to": "user",
-          "label": "id, name, environment, value (***** if secret), source",
+          "label": "id, name, environment, value ([id] on its color if secret), source",
           "reply": true
         }
       ]
@@ -1551,7 +1644,7 @@
         {
           "from": "state",
           "to": "db",
-          "label": "SELECT name, value, is_secret … WHERE env = dev ORDER BY id"
+          "label": "SELECT name, value, secret id … LEFT JOIN secrets … ORDER BY id"
         },
         {
           "from": "state",
@@ -1588,13 +1681,13 @@
         {
           "from": "cmd",
           "to": "exec",
-          "label": "Exchange: sent lines with abc as *****; secrets [abc]",
+          "label": "Exchange: sent lines with abc as [f38ec0]; secrets [abc]",
           "reply": true
         },
         {
           "from": "exec",
           "to": "user",
-          "label": "exchange; abc masked in the response too",
+          "label": "exchange; abc as [f38ec0] in the response too",
           "reply": true
         },
         {
@@ -1697,6 +1790,11 @@
           "reply": true
         },
         {
+          "from": "cmd",
+          "to": "db",
+          "label": "DELETE FROM secrets no variable has"
+        },
+        {
           "from": "exec",
           "to": "state",
           "label": "forget_missing_environment()"
@@ -1791,12 +1889,12 @@
         {
           "from": "tab",
           "to": "db",
-          "label": "SELECT MIN(id), value, is_secret … WHERE name = token AND env != prod GROUP BY value"
+          "label": "SELECT DISTINCT value, or '[' || id || ']' if secret … WHERE name = token AND env != prod"
         },
         {
           "from": "tab",
           "to": "reader",
-          "label": "prod=def, prod=*****#3 (secret, colored by ID)",
+          "label": "prod=def, prod=[f38ec0] (colored)",
           "reply": true
         }
       ]
@@ -1820,15 +1918,29 @@
     {
       "kind": "note",
       "title": "The response is masked by text",
-      "detail": "Where a secret ends up in a response can't be known, so run masks the text of each secret it sent wherever it shows in the response's headers and body. Unrelated text equal to one is masked too; secrets it didn't send aren't.",
+      "detail": "Where a secret ends up in a response can't be known, so run replaces the text of each secret it sent with its tag wherever it shows in the response's headers and body. Unrelated text equal to one is masked too; secrets it didn't send aren't.",
       "element": "k_execute",
       "view": "components"
     },
     {
       "kind": "note",
-      "title": "A typed *****#ID is a stand-in",
-      "detail": "create variable reads any value of the form *****#ID as a stand-in, so a real value with that text can't be stored: it resolves to row ID's secret or fails with SecretNotFound.",
+      "title": "A typed [6 hex] is a tag",
+      "detail": "create variable reads any value of the form [f38ec0] as a secret's tag, so a real value with that text can't be stored: it copies that secret or fails with SecretNotFound.",
       "element": "k_cmd",
+      "view": "components"
+    },
+    {
+      "kind": "gap",
+      "title": "A secret that shapes the URL hides the whole URL",
+      "detail": "When a secret supplies URL structure, like {base} = https://host, the markers don't parse, so run shows the URL as only the tags of the secrets in it. Comparing a build with a same-shape lookalike would show where each secret landed instead.",
+      "element": "k_cmd",
+      "view": "components"
+    },
+    {
+      "kind": "note",
+      "title": "Secret IDs are per workspace",
+      "detail": "IDs live in the workspace's secrets table, so the same value in two workspaces has two IDs, and a tag from one doesn't resolve in another. A secret's ID is gone once no variable has it; creating it again gives a new one.",
+      "element": "k_secret",
       "view": "components"
     }
   ]
