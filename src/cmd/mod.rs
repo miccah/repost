@@ -1,6 +1,6 @@
 use crate::db::{
     self,
-    models::{Environment, Request, Variable},
+    models::{secret, Environment, Request, Variable},
     Db,
 };
 use crate::error::{Error, Result};
@@ -56,10 +56,15 @@ impl<'db> Cmd<'db> {
                 .map(|(name, v)| (name.clone(), v.text.clone()))
                 .collect();
             let request = req.to_reqwest(&client, &texts).build()?;
-            let secrets: Vec<String> = set
+            let secrets: Vec<Secret> = set
                 .values()
-                .filter(|v| v.secret)
-                .map(|v| v.text.clone())
+                .filter_map(|v| {
+                    let id = v.secret.clone()?;
+                    Some(Secret {
+                        text: v.text.clone(),
+                        id,
+                    })
+                })
                 .collect();
             let sent = masked_sent(&req, &client, &set)?;
             let resp = client.execute(request).await?;
@@ -74,14 +79,17 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    /// Save a value of `args.name` for each environment. A `stand_in`
-    /// value is swapped for the secret it stands for, and the copy is
-    /// secret too. Nothing is saved if a stand-in doesn't resolve.
+    /// Save a value of `args.name` for each environment. A secret's tag,
+    /// `[f38ec0]`, is swapped for the secret's value, and the copy is
+    /// secret too. Nothing is saved if a tag isn't a secret's.
     pub(crate) async fn create_variable(&self, args: CreateVariableArgs) -> Result<()> {
         let mut vars = Vec::new();
         for (env, val) in args.env_vals {
-            let (value, is_secret) = match stand_in_id(&val) {
-                Some(id) => (self.secret_behind(&args.name, id, val).await?, true),
+            let (value, is_secret) = match secret::parse_tag(&val) {
+                Some(id) => match secret::value_of(self.db.pool(), id).await? {
+                    Some(value) => (value, true),
+                    None => return Err(Error::SecretNotFound(val)),
+                },
                 None => (val, args.is_secret),
             };
             vars.push(Variable::new(
@@ -96,20 +104,6 @@ impl<'db> Cmd<'db> {
             var.save(self.db.pool()).await?;
         }
         Ok(())
-    }
-
-    /// The value of secret row `id` of variable `name`.
-    async fn secret_behind(&self, name: &str, id: i64, stand_in: String) -> Result<String> {
-        let value: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT value FROM variables WHERE id = ? AND name = ? AND is_secret",
-        )
-        .bind(id)
-        .bind(name)
-        .fetch_optional(self.db.pool())
-        .await?;
-        value
-            .flatten()
-            .ok_or_else(|| Error::SecretNotFound(stand_in, name.to_string()))
     }
 
     pub(crate) async fn delete_requests(&self, args: DeleteRequestsArgs) -> Result<()> {
@@ -163,6 +157,8 @@ impl<'db> Cmd<'db> {
             .execute(self.db.pool())
             .await?;
         }
+        // A secret goes with the last variable that had it.
+        secret::prune(self.db.pool()).await?;
         Ok(())
     }
 
@@ -180,9 +176,13 @@ impl<'db> Cmd<'db> {
 
     pub(crate) async fn get_variables(&self, args: GetVariablesArgs) -> Result<Vec<Variable>> {
         let vars = db::query_as_variable!(
-            sqlx::query_as("SELECT * FROM variables")
-                .fetch_all(self.db.pool())
-                .await?
+            sqlx::query_as(
+                "SELECT v.*, s.id AS secret_id FROM variables v
+                    LEFT JOIN secrets s ON v.is_secret AND s.value = v.value
+                    ORDER BY v.id"
+            )
+            .fetch_all(self.db.pool())
+            .await?
         );
         Ok(vars
             .into_iter()
@@ -211,7 +211,7 @@ pub(crate) struct Exchange {
     pub sent: Sent,
     /// The secret values that went out, to mask if the response echoes
     /// them.
-    pub secrets: Vec<String>,
+    pub secrets: Vec<Secret>,
     pub status: StatusCode,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -239,35 +239,24 @@ impl From<&reqwest::Request> for Sent {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Value {
     pub text: String,
-    /// Shown as `MASK` instead of `text`.
-    pub secret: bool,
+    /// The secret's ID, shown as its tag instead of `text`.
+    pub secret: Option<String>,
 }
 
-/// What a secret is printed as.
-pub(crate) const MASK: &str = "*****";
-
-/// What Tab offers in place of the secret value in row `id`, so it can be
-/// copied without being shown. The same row always gets the same one.
-pub(crate) fn stand_in(id: i64) -> String {
-    format!("{MASK}#{id}")
+/// A secret value that went out, and its ID.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Secret {
+    pub text: String,
+    pub id: String,
 }
 
-/// The row a `stand_in` points at, if `text` is one.
-pub(crate) fn stand_in_id(text: &str) -> Option<i64> {
-    let id = text.strip_prefix(MASK)?.strip_prefix('#')?;
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    id.parse().ok()
-}
-
-/// `req` as sent with `set`, each secret shown as `MASK` where it was
+/// `req` as sent with `set`, each secret shown as its tag where it was
 /// used. Secrets are filled in as markers that URL and header encoding
-/// leave alone, then the markers are masked, so a secret is hidden in
-/// whatever form it went out in, and other text is left alone. A marker
-/// can't stand in for URL structure, like a secret `{base}` of
-/// `https://host`: when the URL doesn't parse with the markers, all of it
-/// is masked.
+/// leave alone, then the markers are swapped for tags, so a secret is
+/// hidden in whatever form it went out in, and other text is left alone.
+/// A marker can't stand in for URL structure, like a secret `{base}` of
+/// `https://host`: when the URL doesn't parse with the markers, it shows
+/// as the tags of the secrets it uses.
 fn masked_sent(
     req: &Request,
     client: &reqwest::Client,
@@ -276,16 +265,21 @@ fn masked_sent(
     let mut markers = Vec::new();
     let mut values = HashMap::new();
     for (name, value) in set {
-        let text = if value.secret {
-            let marker = format!("zzrepostsecret{}zz", markers.len());
-            markers.push(marker.clone());
-            marker
-        } else {
-            value.text.clone()
+        let text = match &value.secret {
+            Some(id) => {
+                let marker = format!("zzrepostsecret{}zz", markers.len());
+                markers.push((marker.clone(), secret::colored_tag(id)));
+                marker
+            }
+            None => value.text.clone(),
         };
         values.insert(name.clone(), text);
     }
-    let unmark = |s: String| markers.iter().fold(s, |s, m| s.replace(m.as_str(), MASK));
+    let unmark = |s: String| {
+        markers
+            .iter()
+            .fold(s, |s, (marker, tag)| s.replace(marker.as_str(), tag))
+    };
     let (sent, url) = match req.to_reqwest(client, &values).build() {
         Ok(request) => {
             let sent = Sent::from(&request);
@@ -295,12 +289,25 @@ fn masked_sent(
         Err(_) => {
             // Markers are valid in headers, so only the URL can fail
             // here. Build the rest on a stand-in URL.
+            let mut ids: Vec<_> = req
+                .url
+                .variables()
+                .into_iter()
+                .filter_map(|name| set.get(name)?.secret.as_deref())
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let url = ids
+                .into_iter()
+                .map(secret::colored_tag)
+                .collect::<Vec<_>>()
+                .join(" ");
             let req = Request {
                 url: "http://masked/".into(),
                 ..req.clone()
             };
             let sent = Sent::from(&req.to_reqwest(client, &values).build()?);
-            (sent, MASK.to_string())
+            (sent, url)
         }
     };
     Ok(Sent {
@@ -314,13 +321,13 @@ fn masked_sent(
     })
 }
 
-/// `text` with each of `secrets` replaced by `MASK`, longest first so a
+/// `text` with each of `secrets` replaced by its tag, longest first so a
 /// secret inside another is masked whole.
-pub(crate) fn mask_secrets(mut text: String, secrets: &[String]) -> String {
-    let mut secrets: Vec<_> = secrets.iter().filter(|s| !s.is_empty()).collect();
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for secret in secrets {
-        text = text.replace(secret.as_str(), MASK);
+pub(crate) fn mask_secrets(mut text: String, secrets: &[Secret]) -> String {
+    let mut secrets: Vec<_> = secrets.iter().filter(|s| !s.text.is_empty()).collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.text.len()));
+    for s in secrets {
+        text = text.replace(s.text.as_str(), &secret::colored_tag(&s.id));
     }
     text
 }
@@ -472,17 +479,16 @@ mod test {
     }
 
     #[tokio::test]
-    async fn create_variable_from_a_stand_in() {
+    async fn create_variable_from_a_tag() {
         let db = Db::new_isolated().await;
         let cmd = Cmd::new(&db);
         Variable::new("token", "dev", "hunter2", true, "user")
             .save(db.pool())
             .await
             .expect("save secret");
-        Variable::new("id", "dev", "7", false, "user")
-            .save(db.pool())
+        let id = secret::register(db.pool(), "hunter2")
             .await
-            .expect("save plain");
+            .expect("secret id");
         let create = |name: &str, pairs: &[(&str, &str)]| CreateVariableArgs {
             name: name.to_string(),
             env_vals: pairs
@@ -501,34 +507,49 @@ mod test {
             rows
         };
 
-        cmd.create_variable(create("token", &[("prod", "*****#1")]))
+        // Any variable can use any secret of the workspace.
+        let tag = secret::tag(&id);
+        cmd.create_variable(create("key", &[("prod", &tag)]))
             .await
             .expect("copy the secret");
         let copied = rows().await.pop().expect("a row");
         assert_eq!(
             copied,
-            ("token".into(), "prod".into(), "hunter2".into(), true)
+            ("key".into(), "prod".into(), "hunter2".into(), true)
         );
 
-        // Not a secret, not this variable's, or no such row: nothing saved.
-        for (name, stand_in) in [("id", "*****#2"), ("id", "*****#1"), ("token", "*****#9")] {
-            let err = cmd
-                .create_variable(create(name, &[("qa", "x"), ("stage", stand_in)]))
-                .await;
-            assert!(matches!(err, Err(Error::SecretNotFound(..))), "{err:?}");
-        }
-        assert_eq!(rows().await.len(), 3);
+        // A tag no secret has: nothing saved.
+        let other = if id == "000000" {
+            "[000001]"
+        } else {
+            "[000000]"
+        };
+        let err = cmd
+            .create_variable(create("key", &[("qa", "x"), ("stage", other)]))
+            .await;
+        assert!(matches!(err, Err(Error::SecretNotFound(t)) if t == other));
+        assert_eq!(rows().await.len(), 2);
     }
 
-    #[test]
-    fn stand_ins() {
-        assert_eq!(stand_in(12), "*****#12");
-        assert_eq!(stand_in_id("*****#12"), Some(12));
-        for text in [
-            "*****", "*****#", "*****#+1", "****#1", "x*****#1", "*****#1a",
-        ] {
-            assert_eq!(stand_in_id(text), None, "{text}");
-        }
+    #[tokio::test]
+    async fn a_secret_goes_with_its_last_variable() {
+        let db = Db::new_isolated().await;
+        Variable::new("token", "dev", "hunter2", true, "user")
+            .save(db.pool())
+            .await
+            .expect("save secret");
+        let id = secret::register(db.pool(), "hunter2")
+            .await
+            .expect("secret id");
+        let args = DeleteVariablesArgs {
+            name_or_ids: vec![String::from("token")],
+        };
+        Cmd::new(&db)
+            .delete_variables(args, None)
+            .await
+            .expect("delete");
+        let left = secret::value_of(db.pool(), &id).await.expect("lookup");
+        assert_eq!(left, None);
     }
 
     #[tokio::test]
@@ -680,10 +701,7 @@ mod test {
         values
             .into_iter()
             .map(|(k, vs)| {
-                let vs = vs.into_iter().map(|text| Value {
-                    text,
-                    secret: false,
-                });
+                let vs = vs.into_iter().map(|text| Value { text, secret: None });
                 (k, vs.collect())
             })
             .collect()
@@ -705,7 +723,7 @@ mod test {
             "base".to_string(),
             vec![Value {
                 text: base,
-                secret: true,
+                secret: Some(String::from("f38ec0")),
             }],
         )]);
 
@@ -724,9 +742,9 @@ mod test {
         let [x] = &got[..] else {
             panic!("one exchange: {got:?}");
         };
-        assert_eq!(x.sent.url, "*****");
+        assert_eq!(x.sent.url, "[f38ec0]");
         let header = x.sent.headers.iter().find(|(h, _)| h == "x-token");
-        assert_eq!(header.map(|(_, v)| &**v), Some("*****"));
+        assert_eq!(header.map(|(_, v)| &**v), Some("[f38ec0]"));
     }
 
     #[tokio::test]
@@ -746,14 +764,14 @@ mod test {
         .save(db.pool())
         .await
         .expect("save request");
-        let value = |text: &str, secret| Value {
+        let value = |text: &str, secret: Option<&str>| Value {
             text: text.to_string(),
-            secret,
+            secret: secret.map(String::from),
         };
         let values = HashMap::from([
-            ("token".to_string(), vec![value("a b", true)]),
-            ("plain".to_string(), vec![value("admin", false)]),
-            ("other".to_string(), vec![value("x-y", true)]),
+            ("token".to_string(), vec![value("a b", Some("f38ec0"))]),
+            ("plain".to_string(), vec![value("admin", None)]),
+            ("other".to_string(), vec![value("x-y", Some("0a0f12"))]),
         ]);
 
         let mut got = Vec::new();
@@ -773,7 +791,7 @@ mod test {
         };
 
         // Percent-encoded in the URL, and still masked; admin isn't.
-        assert_eq!(x.sent.url, format!("{base}/u/*****?who=admin"));
+        assert_eq!(x.sent.url, format!("{base}/u/[f38ec0]?who=admin"));
         let header = |k: &str| {
             x.sent
                 .headers
@@ -781,19 +799,27 @@ mod test {
                 .find(|(h, _)| h == k)
                 .map(|(_, v)| &**v)
         };
-        assert_eq!(header("x-token"), Some("*****"));
+        assert_eq!(header("x-token"), Some("[f38ec0]"));
         assert_eq!(header("x-plain"), Some("admin"));
         // Only the secret that was sent is masked in the response.
         let body = mask_secrets(String::from_utf8_lossy(&x.body).into(), &x.secrets);
-        assert_eq!(body, "admin ***** x-y-zzz");
+        assert_eq!(body, "admin [f38ec0] x-y-zzz");
     }
 
     #[test]
     fn masks_secrets() {
-        let secrets = ["abc".to_string(), "abcdef".to_string(), String::new()];
+        let secret = |text: &str, id: &str| Secret {
+            text: text.to_string(),
+            id: id.to_string(),
+        };
+        let secrets = [
+            secret("abc", "aaaaaa"),
+            secret("abcdef", "bbbbbb"),
+            secret("", "cccccc"),
+        ];
         assert_eq!(
             mask_secrets("> x-token: abcdef, abc".into(), &secrets),
-            "> x-token: *****, *****"
+            "> x-token: [bbbbbb], [aaaaaa]"
         );
         assert_eq!(mask_secrets("nothing".into(), &secrets), "nothing");
     }

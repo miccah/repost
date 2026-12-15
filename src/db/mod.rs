@@ -38,6 +38,7 @@ impl Db {
             path,
         };
         db.create_tables().await?;
+        models::secret::register_all(db.pool()).await?;
         Ok(db)
     }
 
@@ -106,6 +107,10 @@ impl Db {
                 is_secret   INTEGER NOT NULL,
                 source      TEXT NOT NULL,
                 timestamp   TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS secrets (
+                id          TEXT PRIMARY KEY,
+                value       TEXT NOT NULL UNIQUE
             );
             CREATE TABLE IF NOT EXISTS requests (
                 name        TEXT PRIMARY KEY,

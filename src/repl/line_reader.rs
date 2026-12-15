@@ -1,5 +1,5 @@
 use rustyline::completion::{Completer, Pair};
-use rustyline::highlight::Highlighter;
+use rustyline::highlight::{CmdKind, Highlighter};
 use rustyline::history::DefaultHistory;
 use rustyline::{
     error::ReadlineError, CompletionType, Config, Context, EditMode, Editor, ExternalPrinter,
@@ -7,11 +7,10 @@ use rustyline::{
 };
 
 use super::state::ReplState;
-use crate::cmd;
 use crate::db;
+use crate::db::models::secret;
 use crate::error::Result;
 use crate::repl::parser::{self, ArgKey, CommandKind, Expect, Matches, OptKey};
-use colored::{Color, Colorize};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
@@ -98,34 +97,56 @@ struct CommandCompleter {
 }
 
 impl Highlighter for CommandCompleter {
-    /// Color a secret's stand-in in the list by its row, so different
-    /// secrets look different and the same one always looks the same.
+    /// Color the secret tags in the line being typed, those that are a
+    /// secret's in this workspace.
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        if secret::find_tags(line).is_empty() {
+            return Cow::Borrowed(line);
+        }
+        // Without the IDs, leave the line plain rather than guess.
+        let ids: HashSet<String> = tokio::task::block_in_place(|| {
+            Handle::current().block_on(
+                sqlx::query_scalar("SELECT id FROM secrets").fetch_all(self.state.db.pool()),
+            )
+        })
+        .map(|ids: Vec<String>| ids.into_iter().collect())
+        .unwrap_or_default();
+        color_tags(line, |id| ids.contains(id))
+    }
+
+    /// The tags in the list come from the workspace, so all are secrets'.
     fn highlight_candidate<'c>(
         &self,
         candidate: &'c str,
         _completion: CompletionType,
     ) -> Cow<'c, str> {
-        let Some((env, value)) = candidate.split_once('=') else {
-            return Cow::Borrowed(candidate);
-        };
-        match cmd::stand_in_id(value) {
-            Some(id) => Cow::Owned(format!("{env}={}", value.color(stand_in_color(id)))),
-            None => Cow::Borrowed(candidate),
-        }
+        color_tags(candidate, |_| true)
+    }
+
+    /// Redraw while typing if the line may hold a tag.
+    fn highlight_char(&self, line: &str, _pos: usize, _kind: CmdKind) -> bool {
+        line.contains('[')
     }
 }
 
-/// The color of the stand-in for row `id`.
-fn stand_in_color(id: i64) -> Color {
-    const COLORS: [Color; 6] = [
-        Color::Cyan,
-        Color::Magenta,
-        Color::Yellow,
-        Color::Blue,
-        Color::Green,
-        Color::Red,
-    ];
-    COLORS[id.rem_euclid(COLORS.len() as i64) as usize]
+/// `text` with each tag `is_secret` says is a secret's on its color.
+fn color_tags<'t>(text: &'t str, is_secret: impl Fn(&str) -> bool) -> Cow<'t, str> {
+    let tags: Vec<_> = secret::find_tags(text)
+        .into_iter()
+        .filter(|tag| is_secret(&text[tag.start + 1..tag.end - 1]))
+        .collect();
+    if tags.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + tags.len() * 24);
+    let mut last = 0;
+    for tag in tags {
+        out.push_str(&text[last..tag.start]);
+        out.push_str(&secret::colored_tag(&text[tag.start + 1..tag.end - 1]));
+        last = tag.end;
+    }
+    out.push_str(&text[last..]);
+    Cow::Owned(out)
 }
 
 /// For a terminal rustyline can't make an external printer for. Output may
@@ -353,21 +374,21 @@ impl CommandCompleter {
                         // Values other environments give this name, keeping
                         // the env= already typed so the replacement and the
                         // prefix filter both see the whole word. A secret
-                        // is offered as a stand-in, never as its text.
-                        Ok(sqlx::query_as::<_, (i64, String, bool)>(
-                            "SELECT MIN(id), value, is_secret FROM variables
-                                WHERE name = ?1 AND env != ?2 AND value IS NOT NULL
-                                GROUP BY value, is_secret ORDER BY MIN(id)",
+                        // is offered as its tag, never as its text.
+                        Ok(sqlx::query_scalar::<_, String>(
+                            "SELECT DISTINCT CASE WHEN v.is_secret
+                                    THEN '[' || s.id || ']' ELSE v.value END
+                                FROM variables v
+                                LEFT JOIN secrets s ON v.is_secret AND s.value = v.value
+                                WHERE v.name = ?1 AND v.env != ?2 AND v.value IS NOT NULL
+                                    AND (NOT v.is_secret OR s.id IS NOT NULL)",
                         )
                         .bind(name)
                         .bind(env)
                         .fetch_all(self.state.db.pool())
                         .await?
                         .into_iter()
-                        .map(|(id, value, secret)| {
-                            let value = if secret { cmd::stand_in(id) } else { value };
-                            SmartCompletion::default(format!("{env}={value}"))
-                        })
+                        .map(|value| SmartCompletion::default(format!("{env}={value}")))
                         .collect())
                     }
                 }
@@ -673,7 +694,7 @@ mod test {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn secret_values_complete_as_stand_ins() {
+    async fn secret_values_complete_as_tags() {
         let (c, _) = completer().await;
         add_var(&c, "token", "dev", "plain").await;
         for env in ["stage", "qa"] {
@@ -682,22 +703,26 @@ mod test {
                 .await
                 .expect("save variable");
         }
-        // One stand-in for the same secret in two environments, from the
-        // first row that has it.
-        assert_eq!(
-            complete(&c, "c var token prod="),
-            ["prod=*****#2 ", "prod=plain "]
-        );
+        let id = secret::register(c.state.db.pool(), "hunter2")
+            .await
+            .expect("secret id");
+        // One tag for the same secret in two environments.
+        let mut want = vec![format!("prod=[{id}] "), String::from("prod=plain ")];
+        want.sort();
+        assert_eq!(complete(&c, "c var token prod="), want);
+
         // Color is off without a terminal, so compare with the same call.
-        assert_eq!(
-            c.highlight_candidate("prod=*****#2", CompletionType::List),
-            format!("prod={}", "*****#2".color(stand_in_color(2)))
-        );
-        assert_ne!(stand_in_color(2), stand_in_color(3));
-        assert_eq!(
-            c.highlight_candidate("prod=plain", CompletionType::List),
-            "prod=plain"
-        );
+        let line = format!("c var key prod=[{id}] [abcdeg] x");
+        let colored = format!("c var key prod={} [abcdeg] x", secret::colored_tag(&id));
+        assert_eq!(c.highlight(&line, 0), colored);
+        assert_eq!(c.highlight("prod=plain", 0), "prod=plain");
+    }
+
+    #[test]
+    fn only_known_tags_are_colored() {
+        let line = "[aaaaaa] [bbbbbb]";
+        let got = color_tags(line, |id| id == "bbbbbb");
+        assert_eq!(got, format!("[aaaaaa] {}", secret::colored_tag("bbbbbb")));
     }
 
     #[tokio::test(flavor = "multi_thread")]

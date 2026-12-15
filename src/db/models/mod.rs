@@ -2,6 +2,7 @@
 mod action;
 mod environment;
 mod request;
+pub(crate) mod secret;
 mod variable;
 #[cfg_attr(not(test), expect(unused_imports))]
 pub(crate) use action::{Action, ActionKind, DbAction};

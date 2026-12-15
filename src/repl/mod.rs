@@ -9,7 +9,6 @@ use crate::cmd::{self, Cmd};
 use crate::db::models::Environment;
 use crate::db::{Db, DisplayTable};
 use crate::error::{Error, ParseError, Result};
-use colored::Colorize;
 use line_reader::LineReader;
 use parser::Command;
 use state::ReplState;
@@ -164,10 +163,11 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> DisplayTable for RowHighlighter<T, F> {
 
 /// Print what was sent and the response, curl -v style. A JSON body is
 /// pretty-printed. What was sent comes masked; in the response, the
-/// secret values that went out are masked wherever they're echoed.
+/// secret values that went out are masked wherever they're echoed. A
+/// secret shows as its tag.
 fn print_exchange(x: &cmd::Exchange) {
     let mask = |line: String| cmd::mask_secrets(line, &x.secrets);
-    let dim = |line: String| println!("{}", line.bright_black());
+    let dim = |line: String| println!("{}", dim(&line));
     dim(format!("> {} {}", x.sent.method, x.sent.url));
     for (k, v) in &x.sent.headers {
         dim(format!("> {k}: {v}"));
@@ -183,6 +183,19 @@ fn print_exchange(x: &cmd::Exchange) {
         Err(_) => String::from_utf8_lossy(&x.body).into_owned(),
     };
     println!("{}", mask(body));
+}
+
+/// `line` dimmed, staying dim after a colored secret tag ends.
+fn dim(line: &str) -> String {
+    if !colored::control::SHOULD_COLORIZE.should_colorize() {
+        return line.to_string();
+    }
+    let dim = "\x1b[90m";
+    let reset = "\x1b[0m";
+    format!(
+        "{dim}{}{reset}",
+        line.replace(reset, &format!("{reset}{dim}"))
+    )
 }
 
 /// A line of `^` under `span` of `input`, shifted right by `indent` columns.

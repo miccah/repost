@@ -1,4 +1,4 @@
-use comfy_table::Table;
+use comfy_table::{Cell, Table};
 use std::io;
 
 pub(super) const TABLE_FORMAT: &str = "||--+-++|    ++++++";
@@ -79,18 +79,18 @@ impl DisplayTable for super::Variable {
     const HEADER: &'static [&'static str] = &["id", "name", "environment", "value", "source"];
 
     fn build(&self, table: &mut Table) {
-        // TODO: Add unique color.
-        let value = if self.is_secret {
-            "*****"
-        } else {
-            self.value.as_deref().unwrap_or("")
+        // A secret shows as its tag, never its value.
+        let value = match (&self.secret_id, self.is_secret) {
+            (Some(id), true) => super::secret::tag_cell(id),
+            (None, true) => Cell::new("[secret]"),
+            (_, false) => Cell::new(self.value.as_deref().unwrap_or("")),
         };
-        table.add_row([
-            &self.id.map(|id| id.to_string()).unwrap_or_default(),
-            &self.name,
-            &self.env.name,
+        table.add_row(vec![
+            Cell::new(self.id.map(|id| id.to_string()).unwrap_or_default()),
+            Cell::new(&self.name),
+            Cell::new(&self.env.name),
             value,
-            &self.source,
+            Cell::new(&self.source),
         ]);
     }
 }

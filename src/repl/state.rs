@@ -108,8 +108,10 @@ impl ReplState {
         let Some(env) = &self.env else {
             return Ok(HashMap::new());
         };
-        let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
-            "SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id",
+        let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT v.name, v.value, s.id FROM variables v
+                LEFT JOIN secrets s ON v.is_secret AND s.value = v.value
+                WHERE v.env = ? ORDER BY v.id",
         )
         .bind(&env.name)
         .fetch_all(self.db.pool())

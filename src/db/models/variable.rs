@@ -16,6 +16,9 @@ pub(crate) struct DbVariable {
     pub is_secret: bool,
     pub source: String,
     pub timestamp: DateTime<Local>,
+    /// The secret's ID, when the query joins `secrets` for it.
+    #[sqlx(default)]
+    pub secret_id: Option<String>,
 }
 
 impl From<Variable> for DbVariable {
@@ -28,6 +31,7 @@ impl From<Variable> for DbVariable {
             is_secret: var.is_secret,
             source: var.source,
             timestamp: var.timestamp,
+            secret_id: var.secret_id,
         }
     }
 }
@@ -41,6 +45,8 @@ pub(crate) struct Variable {
     pub is_secret: bool,
     pub source: String,
     pub timestamp: DateTime<Local>,
+    /// The ID of a secret's value, where it was looked up.
+    pub secret_id: Option<String>,
 }
 
 impl Variable {
@@ -59,10 +65,16 @@ impl Variable {
             is_secret,
             source: source.into(),
             timestamp: Local::now(),
+            secret_id: None,
         }
     }
 
+    /// Insert or update the row. A secret's value gets an ID if it has
+    /// none yet.
     pub(crate) async fn save(self, pool: &SqlitePool) -> Result<(), Error> {
+        if let (true, Some(value)) = (self.is_secret, &self.value) {
+            super::secret::register(pool, value).await?;
+        }
         match self.id {
             Some(id) => self.update(id, pool).await?,
             None => self.create(pool).await?,
@@ -116,6 +128,7 @@ impl From<DbVariable> for Variable {
             is_secret: var.is_secret,
             source: var.source,
             timestamp: var.timestamp,
+            secret_id: var.secret_id,
         }
     }
 }
