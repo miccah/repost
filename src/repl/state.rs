@@ -1,4 +1,5 @@
 use super::ReplConfig;
+use crate::cmd::Value;
 use crate::db::models::Environment;
 use crate::db::Db;
 use crate::error::{Error, Result};
@@ -103,37 +104,23 @@ impl ReplState {
 
     /// Every value of each variable in the current environment, oldest
     /// first. Empty with no environment.
-    pub(super) async fn variable_values(&self) -> Result<HashMap<String, Vec<String>>> {
+    pub(super) async fn variable_values(&self) -> Result<HashMap<String, Vec<Value>>> {
         let Some(env) = &self.env else {
             return Ok(HashMap::new());
         };
-        let rows: Vec<(String, Option<String>)> =
-            sqlx::query_as("SELECT name, value FROM variables WHERE env = ? ORDER BY id")
-                .bind(&env.name)
-                .fetch_all(self.db.pool())
-                .await?;
-        let mut values: HashMap<String, Vec<String>> = HashMap::new();
-        for (name, value) in rows {
-            if let Some(value) = value {
-                values.entry(name).or_default().push(value);
-            }
-        }
-        Ok(values)
-    }
-
-    /// Values of the secret variables in the current environment, to keep
-    /// off the screen. Empty with no environment.
-    pub(super) async fn secret_values(&self) -> Result<Vec<String>> {
-        let Some(env) = &self.env else {
-            return Ok(Vec::new());
-        };
-        Ok(sqlx::query_scalar(
-            "SELECT DISTINCT value FROM variables
-                WHERE env = ? AND is_secret AND value IS NOT NULL AND value != ''",
+        let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT name, value, is_secret FROM variables WHERE env = ? ORDER BY id",
         )
         .bind(&env.name)
         .fetch_all(self.db.pool())
-        .await?)
+        .await?;
+        let mut values: HashMap<String, Vec<Value>> = HashMap::new();
+        for (name, value, secret) in rows {
+            if let Some(text) = value {
+                values.entry(name).or_default().push(Value { text, secret });
+            }
+        }
+        Ok(values)
     }
 
     pub(super) fn workspaces(&self) -> Result<Vec<String>> {

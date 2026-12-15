@@ -36,7 +36,7 @@ impl<'db> Cmd<'db> {
     pub(crate) async fn run_request(
         &self,
         args: RunRequestArgs,
-        values: &HashMap<String, Vec<String>>,
+        values: &HashMap<String, Vec<Value>>,
         mut on_exchange: impl FnMut(Exchange),
     ) -> Result<()> {
         let req = db::query_as_request!(
@@ -50,16 +50,37 @@ impl<'db> Cmd<'db> {
 
         let sets = value_sets(&req.input_variables(), values)?;
         let client = reqwest::Client::builder().timeout(TIMEOUT).build()?;
-        for values in sets {
-            let request = req.to_reqwest(&client, &values).build()?;
-            let sent = Sent {
-                method: request.method().clone(),
-                url: request.url().to_string(),
-                headers: header_pairs(request.headers()),
-            };
+        for set in sets {
+            let texts = set
+                .iter()
+                .map(|(name, v)| (name.clone(), v.text.clone()))
+                .collect();
+            let request = req.to_reqwest(&client, &texts).build()?;
+            let secrets: Vec<String> = set
+                .values()
+                .filter(|v| v.secret)
+                .map(|v| v.text.clone())
+                .collect();
+            // Masking where each secret was used needs a second build,
+            // which may fail where the real one didn't (a secret in the
+            // host). Fall back to masking the secrets' text.
+            let sent = masked_sent(&req, &client, &set).unwrap_or_else(|| {
+                let mask = |s: String| mask_secrets(s, &secrets);
+                let sent = Sent::from(&request);
+                Sent {
+                    url: mask(sent.url),
+                    headers: sent
+                        .headers
+                        .into_iter()
+                        .map(|(k, v)| (mask(k), mask(v)))
+                        .collect(),
+                    ..sent
+                }
+            });
             let resp = client.execute(request).await?;
             on_exchange(Exchange {
                 sent,
+                secrets,
                 status: resp.status(),
                 headers: header_pairs(resp.headers()),
                 body: resp.bytes().await?.to_vec(),
@@ -171,7 +192,11 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// A request that was sent, and its response.
 #[derive(Debug)]
 pub(crate) struct Exchange {
+    /// With each secret masked where it was used.
     pub sent: Sent,
+    /// The secret values that went out, to mask if the response echoes
+    /// them.
+    pub secrets: Vec<String>,
     pub status: StatusCode,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -185,14 +210,81 @@ pub(crate) struct Sent {
     pub headers: Vec<(String, String)>,
 }
 
+impl From<&reqwest::Request> for Sent {
+    fn from(request: &reqwest::Request) -> Self {
+        Self {
+            method: request.method().clone(),
+            url: request.url().to_string(),
+            headers: header_pairs(request.headers()),
+        }
+    }
+}
+
+/// One value of a variable.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Value {
+    pub text: String,
+    /// Shown as `MASK` instead of `text`.
+    pub secret: bool,
+}
+
+/// What a secret is printed as.
+pub(crate) const MASK: &str = "*****";
+
+/// `req` as sent with `set`, each secret shown as `MASK` where it was
+/// used. Secrets are filled in as markers that URL and header encoding
+/// leave alone, then the markers are masked, so a secret is hidden in
+/// whatever form it went out in, and other text is left alone. `None`
+/// when the request doesn't build with the markers.
+fn masked_sent(
+    req: &Request,
+    client: &reqwest::Client,
+    set: &HashMap<String, Value>,
+) -> Option<Sent> {
+    let mut markers = Vec::new();
+    let mut values = HashMap::new();
+    for (name, value) in set {
+        let text = if value.secret {
+            let marker = format!("zzrepostsecret{}zz", markers.len());
+            markers.push(marker.clone());
+            marker
+        } else {
+            value.text.clone()
+        };
+        values.insert(name.clone(), text);
+    }
+    let sent = Sent::from(&req.to_reqwest(client, &values).build().ok()?);
+    let unmark = |s: String| markers.iter().fold(s, |s, m| s.replace(m.as_str(), MASK));
+    Some(Sent {
+        url: unmark(sent.url),
+        headers: sent
+            .headers
+            .into_iter()
+            .map(|(k, v)| (unmark(k), unmark(v)))
+            .collect(),
+        ..sent
+    })
+}
+
+/// `text` with each of `secrets` replaced by `MASK`, longest first so a
+/// secret inside another is masked whole.
+pub(crate) fn mask_secrets(mut text: String, secrets: &[String]) -> String {
+    let mut secrets: Vec<_> = secrets.iter().filter(|s| !s.is_empty()).collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for secret in secrets {
+        text = text.replace(secret.as_str(), MASK);
+    }
+    text
+}
+
 /// One value per name in `names` for each request to send. A name may
 /// have several values: there are as many requests as the longest list,
 /// the i-th taking each name's i-th value, with shorter lists starting
 /// over. Every name needs at least one value.
-fn value_sets(
+fn value_sets<T: Clone>(
     names: &HashSet<&str>,
-    values: &HashMap<String, Vec<String>>,
-) -> Result<Vec<HashMap<String, String>>> {
+    values: &HashMap<String, Vec<T>>,
+) -> Result<Vec<HashMap<String, T>>> {
     let mut missing: Vec<_> = names
         .iter()
         .filter(|name| values.get(**name).is_none_or(Vec::is_empty))
@@ -202,7 +294,7 @@ fn value_sets(
         missing.sort_unstable();
         return Err(Error::MissingVariables(missing.join(", ")));
     }
-    let lists: Vec<(&str, &Vec<String>)> = names.iter().map(|n| (*n, &values[*n])).collect();
+    let lists: Vec<(&str, &Vec<T>)> = names.iter().map(|n| (*n, &values[*n])).collect();
     let count = lists.iter().map(|(_, vs)| vs.len()).max().unwrap_or(1);
     Ok((0..count)
         .map(|i| {
@@ -422,7 +514,11 @@ mod test {
             .save(db.pool())
             .await
             .expect("save request");
-        let values = values(&[("id", &["7"]), ("token", &["abc"]), ("name", &["ann"])]);
+        let values = plain(values(&[
+            ("id", &["7"]),
+            ("token", &["abc"]),
+            ("name", &["ann"]),
+        ]));
 
         let args = RunRequestArgs {
             name: String::from("create-user"),
@@ -469,6 +565,89 @@ mod test {
             .iter()
             .map(|(k, vs)| (k.to_string(), vs.iter().map(|v| v.to_string()).collect()))
             .collect()
+    }
+
+    /// `values` as variables that aren't secret.
+    fn plain(values: HashMap<String, Vec<String>>) -> HashMap<String, Vec<Value>> {
+        values
+            .into_iter()
+            .map(|(k, vs)| {
+                let vs = vs.into_iter().map(|text| Value {
+                    text,
+                    secret: false,
+                });
+                (k, vs.collect())
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn secrets_are_masked_where_they_were_used() {
+        let (base, server) = serve_once(
+            "HTTP/1.1 200 OK\r\ncontent-length: 17\r\nconnection: close\r\n\r\nadmin a b x-y-zzz",
+        )
+        .await;
+        let db = Db::new_isolated().await;
+        Request::new(
+            "get-user",
+            Method::GET,
+            format!("{base}/u/{{token}}?who=admin"),
+        )
+        .header("x-token", "{token}")
+        .header("x-plain", "{plain}")
+        .save(db.pool())
+        .await
+        .expect("save request");
+        let value = |text: &str, secret| Value {
+            text: text.to_string(),
+            secret,
+        };
+        let values = HashMap::from([
+            ("token".to_string(), vec![value("a b", true)]),
+            ("plain".to_string(), vec![value("admin", false)]),
+            ("other".to_string(), vec![value("x-y", true)]),
+        ]);
+
+        let mut got = Vec::new();
+        Cmd::new(&db)
+            .run_request(
+                RunRequestArgs {
+                    name: String::from("get-user"),
+                },
+                &values,
+                |x| got.push(x),
+            )
+            .await
+            .expect("run request");
+        server.await.expect("server");
+        let [x] = &got[..] else {
+            panic!("one exchange: {got:?}");
+        };
+
+        // Percent-encoded in the URL, and still masked; admin isn't.
+        assert_eq!(x.sent.url, format!("{base}/u/*****?who=admin"));
+        let header = |k: &str| {
+            x.sent
+                .headers
+                .iter()
+                .find(|(h, _)| h == k)
+                .map(|(_, v)| &**v)
+        };
+        assert_eq!(header("x-token"), Some("*****"));
+        assert_eq!(header("x-plain"), Some("admin"));
+        // Only the secret that was sent is masked in the response.
+        let body = mask_secrets(String::from_utf8_lossy(&x.body).into(), &x.secrets);
+        assert_eq!(body, "admin ***** x-y-zzz");
+    }
+
+    #[test]
+    fn masks_secrets() {
+        let secrets = ["abc".to_string(), "abcdef".to_string(), String::new()];
+        assert_eq!(
+            mask_secrets("> x-token: abcdef, abc".into(), &secrets),
+            "> x-token: *****, *****"
+        );
+        assert_eq!(mask_secrets("nothing".into(), &secrets), "nothing");
     }
 
     #[test]

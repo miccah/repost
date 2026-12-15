@@ -75,13 +75,12 @@ impl Repl {
             }
             Command::RunRequest(args) => {
                 let values = self.state.variable_values().await?;
-                let secrets = self.state.secret_values().await?;
                 let mut first = true;
                 cmd.run_request(args.into(), &values, |exchange| {
                     if !std::mem::take(&mut first) {
                         println!();
                     }
-                    print_exchange(&exchange, &secrets);
+                    print_exchange(&exchange);
                 })
                 .await?;
             }
@@ -164,10 +163,11 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> DisplayTable for RowHighlighter<T, F> {
 }
 
 /// Print what was sent and the response, curl -v style. A JSON body is
-/// pretty-printed. Every occurrence of a `secrets` value is masked.
-fn print_exchange(x: &cmd::Exchange, secrets: &[String]) {
-    let mask = |line: String| mask_secrets(line, secrets);
-    let dim = |line: String| println!("{}", mask(line).bright_black());
+/// pretty-printed. What was sent comes masked; in the response, the
+/// secret values that went out are masked wherever they're echoed.
+fn print_exchange(x: &cmd::Exchange) {
+    let mask = |line: String| cmd::mask_secrets(line, &x.secrets);
+    let dim = |line: String| println!("{}", line.bright_black());
     dim(format!("> {} {}", x.sent.method, x.sent.url));
     for (k, v) in &x.sent.headers {
         dim(format!("> {k}: {v}"));
@@ -175,7 +175,7 @@ fn print_exchange(x: &cmd::Exchange, secrets: &[String]) {
     println!();
     dim(format!("< {}", x.status));
     for (k, v) in &x.headers {
-        dim(format!("< {k}: {v}"));
+        dim(mask(format!("< {k}: {v}")));
     }
     println!();
     let body = match serde_json::from_slice::<serde_json::Value>(&x.body) {
@@ -183,17 +183,6 @@ fn print_exchange(x: &cmd::Exchange, secrets: &[String]) {
         Err(_) => String::from_utf8_lossy(&x.body).into_owned(),
     };
     println!("{}", mask(body));
-}
-
-/// `text` with each of `secrets` replaced by `*****`, longest first so a
-/// secret inside another is masked whole.
-fn mask_secrets(mut text: String, secrets: &[String]) -> String {
-    let mut secrets: Vec<_> = secrets.iter().filter(|s| !s.is_empty()).collect();
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for secret in secrets {
-        text = text.replace(secret.as_str(), "*****");
-    }
-    text
 }
 
 /// A line of `^` under `span` of `input`, shifted right by `indent` columns.
@@ -217,17 +206,7 @@ impl<T: DisplayTable, F: Fn(&T) -> bool> RowHighlighter<T, F> {
 
 #[cfg(test)]
 mod test {
-    use super::{caret, mask_secrets};
-
-    #[test]
-    fn masks_secrets() {
-        let secrets = ["abc".to_string(), "abcdef".to_string(), String::new()];
-        assert_eq!(
-            mask_secrets("> x-token: abcdef, abc".into(), &secrets),
-            "> x-token: *****, *****"
-        );
-        assert_eq!(mask_secrets("nothing".into(), &secrets), "nothing");
-    }
+    use super::caret;
 
     #[test]
     fn caret_under_span() {
