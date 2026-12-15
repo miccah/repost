@@ -124,6 +124,13 @@ impl From<DbVariable> for Variable {
 static VAR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{(\w[\w\d-]*)\}").expect("variable regex is valid"));
 
+/// Whether `name` can be used as a {variable}: the whole of it is what
+/// `VAR_RE` finds between the braces.
+pub(crate) fn is_variable_name(name: &str) -> bool {
+    let braced = format!("{{{name}}}");
+    VAR_RE.find(&braced).is_some_and(|m| m.as_str() == braced)
+}
+
 /// A string that contains {variables}.
 /// Variables may not be nested, and variable names begin with an alphanumeric character and
 /// contains alphanumeric, and `-` characters.
@@ -195,7 +202,7 @@ impl Display for VarString {
 
 #[cfg(test)]
 mod test {
-    use super::VarString;
+    use super::{is_variable_name, VarString};
 
     #[test]
     fn var_string() {
@@ -224,6 +231,16 @@ mod test {
         test("{foo{bar}", vec!["bar"]);
         test("{9}", vec!["9"]);
         test("{foo_bar}{_bar}", vec!["foo_bar", "_bar"]);
+    }
+
+    #[test]
+    fn variable_names() {
+        for name in ["token", "host-name", "_x", "9", "a-1_b"] {
+            assert!(is_variable_name(name), "{name}");
+        }
+        for name in ["", "my.token", "-x", "a b", "{x}", "x}"] {
+            assert!(!is_variable_name(name), "{name}");
+        }
     }
 
     #[test]

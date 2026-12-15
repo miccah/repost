@@ -7,7 +7,7 @@ mod variable;
 pub(crate) use action::{Action, ActionKind, DbAction};
 pub(crate) use environment::Environment;
 pub(crate) use request::{DbRequest, Request};
-pub(crate) use variable::{DbVariable, Variable};
+pub(crate) use variable::{is_variable_name, DbVariable, Variable};
 
 mod format;
 pub(crate) use format::DisplayTable;

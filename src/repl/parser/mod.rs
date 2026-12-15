@@ -422,6 +422,11 @@ mod test {
                 "nope",
             ),
             (
+                "c var my.token dev=x",
+                "invalid value 'my.token', expected NAME of letters, digits, _ and -",
+                "my.token",
+            ),
+            (
                 "c var foo dev",
                 "invalid value 'dev', expected ENV=VALUE",
                 "dev",

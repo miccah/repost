@@ -1,6 +1,7 @@
 use super::walk::Matches;
 use super::{invalid, missing, ArgKey, OptKey};
 use crate::cmd;
+use crate::db::models::is_variable_name;
 use crate::error::Error;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -16,6 +17,10 @@ impl TryFrom<Matches> for CreateVariable {
         let name = matches
             .arg(ArgKey::Name)
             .ok_or_else(|| missing(ArgKey::Name))?;
+        if !is_variable_name(&name) {
+            let span = matches.arg_span(ArgKey::Name, 0);
+            return Err(invalid("NAME of letters, digits, _ and -", name, span));
+        }
         let env_vals = matches.arg_values(ArgKey::EnvVal);
         if env_vals.is_empty() {
             return Err(missing(ArgKey::EnvVal));
