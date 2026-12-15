@@ -61,22 +61,7 @@ impl<'db> Cmd<'db> {
                 .filter(|v| v.secret)
                 .map(|v| v.text.clone())
                 .collect();
-            // Masking where each secret was used needs a second build,
-            // which may fail where the real one didn't (a secret in the
-            // host). Fall back to masking the secrets' text.
-            let sent = masked_sent(&req, &client, &set).unwrap_or_else(|| {
-                let mask = |s: String| mask_secrets(s, &secrets);
-                let sent = Sent::from(&request);
-                Sent {
-                    url: mask(sent.url),
-                    headers: sent
-                        .headers
-                        .into_iter()
-                        .map(|(k, v)| (mask(k), mask(v)))
-                        .collect(),
-                    ..sent
-                }
-            });
+            let sent = masked_sent(&req, &client, &set)?;
             let resp = client.execute(request).await?;
             on_exchange(Exchange {
                 sent,
@@ -279,13 +264,15 @@ pub(crate) fn stand_in_id(text: &str) -> Option<i64> {
 /// `req` as sent with `set`, each secret shown as `MASK` where it was
 /// used. Secrets are filled in as markers that URL and header encoding
 /// leave alone, then the markers are masked, so a secret is hidden in
-/// whatever form it went out in, and other text is left alone. `None`
-/// when the request doesn't build with the markers.
+/// whatever form it went out in, and other text is left alone. A marker
+/// can't stand in for URL structure, like a secret `{base}` of
+/// `https://host`: when the URL doesn't parse with the markers, all of it
+/// is masked.
 fn masked_sent(
     req: &Request,
     client: &reqwest::Client,
     set: &HashMap<String, Value>,
-) -> Option<Sent> {
+) -> Result<Sent> {
     let mut markers = Vec::new();
     let mut values = HashMap::new();
     for (name, value) in set {
@@ -298,10 +285,26 @@ fn masked_sent(
         };
         values.insert(name.clone(), text);
     }
-    let sent = Sent::from(&req.to_reqwest(client, &values).build().ok()?);
     let unmark = |s: String| markers.iter().fold(s, |s, m| s.replace(m.as_str(), MASK));
-    Some(Sent {
-        url: unmark(sent.url),
+    let (sent, url) = match req.to_reqwest(client, &values).build() {
+        Ok(request) => {
+            let sent = Sent::from(&request);
+            let url = unmark(sent.url.clone());
+            (sent, url)
+        }
+        Err(_) => {
+            // Markers are valid in headers, so only the URL can fail
+            // here. Build the rest on a stand-in URL.
+            let req = Request {
+                url: "http://masked/".into(),
+                ..req.clone()
+            };
+            let sent = Sent::from(&req.to_reqwest(client, &values).build()?);
+            (sent, MASK.to_string())
+        }
+    };
+    Ok(Sent {
+        url,
         headers: sent
             .headers
             .into_iter()
@@ -684,6 +687,46 @@ mod test {
                 (k, vs.collect())
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_secret_that_shapes_the_url_masks_all_of_it() {
+        let (base, server) =
+            serve_once("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        let db = Db::new_isolated().await;
+        Request::new("get-user", Method::GET, "{base}/u")
+            .header("x-token", "{base}")
+            .save(db.pool())
+            .await
+            .expect("save request");
+        // Sent as http://…, so its text isn't in the URL that went out.
+        let base = base.replacen("http", "HTTP", 1);
+        let values = HashMap::from([(
+            "base".to_string(),
+            vec![Value {
+                text: base,
+                secret: true,
+            }],
+        )]);
+
+        let mut got = Vec::new();
+        Cmd::new(&db)
+            .run_request(
+                RunRequestArgs {
+                    name: String::from("get-user"),
+                },
+                &values,
+                |x| got.push(x),
+            )
+            .await
+            .expect("run request");
+        server.await.expect("server");
+        let [x] = &got[..] else {
+            panic!("one exchange: {got:?}");
+        };
+        assert_eq!(x.sent.url, "*****");
+        let header = x.sent.headers.iter().find(|(h, _)| h == "x-token");
+        assert_eq!(header.map(|(_, v)| &**v), Some("*****"));
     }
 
     #[tokio::test]
