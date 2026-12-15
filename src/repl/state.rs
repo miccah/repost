@@ -97,6 +97,21 @@ impl ReplState {
             .collect())
     }
 
+    /// Values of the secret variables in the current environment, to keep
+    /// off the screen. Empty with no environment.
+    pub(super) async fn secret_values(&self) -> Result<Vec<String>> {
+        let Some(env) = &self.env else {
+            return Ok(Vec::new());
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT value FROM variables
+                WHERE env = ? AND is_secret AND value IS NOT NULL AND value != ''",
+        )
+        .bind(&env.name)
+        .fetch_all(self.db.pool())
+        .await?)
+    }
+
     pub(super) fn workspaces(&self) -> Result<Vec<String>> {
         Ok(self
             .conf
