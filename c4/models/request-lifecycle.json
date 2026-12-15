@@ -3,45 +3,52 @@
  "feature": {
   "name": "Request lifecycle",
   "slug": "request-lifecycle",
-  "summary": "A named HTTP request is created from a REPL line (method inferred from its name), stored as one row in the workspace database, listed with its name in green when the current environment has every {variable} it uses, and deleted by name. It can't be sent yet.",
-  "state": "Rewrite in progress on refactor/rewrite: create, print and delete work; there is no send, update or body input.",
+  "summary": "A named HTTP request is created from a REPL line (method from -m, its name, or its body), stored as one row in the workspace database (replacing one with the same name), listed with its name in green when the current environment has every {variable} it uses, sent with run, and deleted by name.",
+  "state": "Rewrite in progress on refactor/rewrite: create (with -d body), replace, print, run and delete work; response-into-variable actions aren't wired in.",
   "repo": "miccah/repost",
-  "built_from": "78d08e2"
+  "built_from": "39b1c04"
  },
  "elements": {
   "user": {
    "kind": "person",
    "name": "Developer",
    "tech": "Person",
-   "blurb": "Defines, lists and deletes named HTTP requests at the prompt.",
-   "desc": "Types <code>c req -H 'Accept: json' get-user http://api/{id}</code>, <code>p req user</code> and <code>rm req get-user</code>, and presses Tab for request names and URLs."
+   "blurb": "Defines, lists, sends and deletes named HTTP requests at the prompt.",
+   "desc": "Types <code>c req -H 'Accept: json' get-user http://api/{id}</code>, <code>c req -d @user.json create-user http://api/users</code>, <code>p req user</code>, <code>run get-user</code> and <code>rm req get-user</code>, and presses Tab for request names, URLs and body files."
   },
   "system": {
    "kind": "system",
    "name": "repost",
    "tech": "Rust CLI",
    "drill": "containers",
-   "blurb": "Stores named requests per workspace and shows which are ready to run.",
-   "desc": "An interpreter for named HTTP requests. This feature is a request's life: created from a command line, kept in the workspace database, listed with a readiness highlight, deleted. Sending is described in the crate docs but not built.",
-   "refs": ["src/lib.rs#pub use repl::{Repl, ReplConfig}"]
+   "blurb": "Stores named requests per workspace, shows which are ready, and sends them.",
+   "desc": "An interpreter for named HTTP requests. This feature is a request's life: created from a command line, kept in the workspace database, listed with a readiness highlight, sent with its variables filled in from the current environment, deleted.",
+   "refs": [
+    "src/lib.rs#pub use repl::{Repl, ReplConfig}"
+   ]
   },
   "ext_http": {
    "kind": "extsystem",
    "name": "HTTP APIs",
    "tech": "External system",
-   "gap": true,
-   "blurb": "Where requests would be sent. Nothing sends to them yet.",
-   "desc": "The crate doc says repost is an interpreter to <i>define and send</i> HTTP requests, and <code>reqwest</code> is a dependency, but only its <code>Method</code> and <code>Body</code> types are used. No command sends a request.",
-   "refs": ["src/lib.rs#is an interpreter to define and send HTTP requests"]
+   "blurb": "Where run sends a request.",
+   "desc": "<code>run &lt;name&gt;</code> builds the request with <code>reqwest</code>, its <code>{variables}</code> replaced by their values, and sends it with a 30-second timeout. Any status is a response; only transport errors and the timeout fail, as <code>[!] HTTPError</code>.",
+   "refs": [
+    "src/cmd/mod.rs#pub(crate) async fn run_request",
+    "src/cmd/mod.rs#const TIMEOUT: Duration = Duration::from_secs(30);"
+   ]
   },
   "c_repl": {
    "kind": "container",
    "name": "repost REPL",
    "tech": "Rust binary (tokio, rustyline)",
    "drill": "components",
-   "blurb": "Parses request commands, builds and stores requests, prints them.",
-   "desc": "One process. <code>main</code> loops on <code>get_input</code> and <code>execute</code>; each request command is parsed into args, handed to <code>Cmd</code>, and written to or read from the current workspace's database.",
-   "refs": ["src/main.rs#async fn main", "src/repl/mod.rs#pub struct Repl"]
+   "blurb": "Parses request commands, stores and sends requests, prints them.",
+   "desc": "One process. <code>main</code> loops on <code>get_input</code> and <code>execute</code>; each request command is parsed into args, handed to <code>Cmd</code>, and written to or read from the current workspace's database. <code>run</code> also sends the request over HTTP.",
+   "refs": [
+    "src/main.rs#async fn main",
+    "src/repl/mod.rs#pub struct Repl"
+   ]
   },
   "c_db": {
    "kind": "db",
@@ -49,7 +56,10 @@
    "tech": "SQLite via sqlx (<ws>.db or in-memory playground)",
    "blurb": "One requests row per name; variables decide readiness.",
    "desc": "One SQLite file per workspace in the data directory, or the shared in-memory <code>playground</code>. <code>requests</code> is keyed by name; headers are stored as JSON, the body as a blob with a <code>body_kind</code>. An <code>actions</code> table exists for response-into-variable actions that nothing uses yet.",
-   "refs": ["src/db/mod.rs#pub(crate) struct Db", "src/db/mod.rs#CREATE TABLE IF NOT EXISTS requests"]
+   "refs": [
+    "src/db/mod.rs#pub(crate) struct Db",
+    "src/db/mod.rs#CREATE TABLE IF NOT EXISTS requests"
+   ]
   },
   "k_reader": {
    "kind": "component",
@@ -57,39 +67,67 @@
    "tech": "rustyline",
    "blurb": "Reads a line at the prompt; hands Tab to the completer.",
    "desc": "<code>get_input</code> gives the completer a fresh clone of <code>ReplState</code>, then reads one line with the workspace and environment in the prompt.",
-   "refs": ["src/repl/line_reader.rs#pub(super) fn read_line", "src/repl/mod.rs#pub fn get_input"]
+   "refs": [
+    "src/repl/line_reader.rs#pub(super) fn read_line",
+    "src/repl/mod.rs#pub fn get_input"
+   ]
   },
   "k_execute": {
    "kind": "component",
    "name": "Repl::execute",
    "tech": "Rust",
    "blurb": "Dispatches the parsed request command; prints errors with a caret.",
-   "desc": "<code>run</code> matches the <code>Command</code>: <code>CreateRequest</code> and <code>DeleteRequests</code> go straight to <code>Cmd</code>; <code>PrintRequests</code> first asks <code>ReplState</code> for the variable names in the current environment, then prints through <code>RowHighlighter</code>. Any error is printed by <code>main</code> as <code>[!] …</code>.",
-   "refs": ["src/repl/mod.rs#pub async fn execute", "src/repl/mod.rs#Command::CreateRequest(args) => cmd.create_request(args.try_into()?).await?", "src/repl/mod.rs#Command::DeleteRequests(args)"]
+   "desc": "<code>run</code> matches the <code>Command</code>: <code>CreateRequest</code> and <code>DeleteRequests</code> go straight to <code>Cmd</code>; <code>PrintRequests</code> first asks <code>ReplState</code> for the variable names in the current environment, then prints through <code>RowHighlighter</code>; <code>RunRequest</code> asks it for their values, calls <code>Cmd::run_request</code>, and prints the exchange curl <code>-v</code> style (sent and received headers dimmed, a JSON body pretty-printed). Any error is printed by <code>main</code> as <code>[!] …</code>.",
+   "refs": [
+    "src/repl/mod.rs#pub async fn execute",
+    "src/repl/mod.rs#Command::CreateRequest(args) => cmd.create_request(args.try_into()?).await?",
+    "src/repl/mod.rs#Command::DeleteRequests(args)",
+    "src/repl/mod.rs#Command::RunRequest(args)",
+    "src/repl/mod.rs#fn print_exchange"
+   ]
   },
   "k_parser": {
    "kind": "component",
    "name": "Request command builders",
    "tech": "Rust",
-   "blurb": "Turn parsed words into create, print and delete args; infer the method.",
-   "desc": "<code>CreateRequest</code> takes <code>&lt;name&gt; &lt;url&gt;</code>, repeated <code>-H</code> and one <code>-m</code>; a header without <code>:</code> is an <code>InvalidValue</code> pointing at it. Converting to <code>CreateRequestArgs</code> splits headers on the first <code>:</code> and picks the method (see <i>Choosing the method</i>). The body is always <code>None</code>. <code>PrintRequests</code> keeps filters, <code>DeleteRequests</code> keeps names.",
-   "refs": ["src/repl/parser/mod.rs#pub(crate) fn parse_command", "src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest", "src/repl/parser/create_request.rs#impl TryFrom<CreateRequest> for cmd::CreateRequestArgs", "src/repl/parser/delete_requests.rs#impl From<Matches> for DeleteRequests", "src/repl/parser/print_requests.rs#impl From<Matches> for PrintRequests"]
+   "blurb": "Turn parsed words into create, print, run and delete args; read the body; pick the method.",
+   "desc": "<code>CreateRequest</code> takes <code>&lt;name&gt; &lt;url&gt;</code>, repeated <code>-H</code>, one <code>-m</code> and one <code>-d</code>; a header without <code>:</code> is an <code>InvalidValue</code> pointing at it. Converting to <code>CreateRequestArgs</code> splits headers on the first <code>:</code>, reads the body (<code>-d text</code> as is, <code>-d @FILE</code> from the file, like curl; an unreadable file is <code>ReadFile</code>), and picks the method (see <i>Choosing the method</i>). <code>PrintRequests</code> keeps filters, <code>DeleteRequests</code> keeps names, <code>RunRequest</code> keeps one name.",
+   "refs": [
+    "src/repl/parser/mod.rs#pub(crate) fn parse_command",
+    "src/repl/parser/create_request.rs#impl TryFrom<Matches> for CreateRequest",
+    "src/repl/parser/create_request.rs#impl TryFrom<CreateRequest> for cmd::CreateRequestArgs",
+    "src/repl/parser/delete_requests.rs#impl From<Matches> for DeleteRequests",
+    "src/repl/parser/print_requests.rs#impl From<Matches> for PrintRequests",
+    "src/repl/parser/create_request.rs#fn read_body",
+    "src/repl/parser/run_request.rs#impl TryFrom<Matches> for RunRequest"
+   ]
   },
   "k_cmd": {
    "kind": "component",
    "name": "Cmd",
    "tech": "Rust",
-   "blurb": "Creates, lists (filtered) and deletes requests in the workspace.",
-   "desc": "<code>create_request</code> builds a <code>Request</code> and saves it. <code>get_requests</code> reads every row and keeps names containing any filter (<code>matches_any</code>). <code>delete_requests</code> runs one <code>DELETE</code> per name and doesn't check that any row went.",
-   "refs": ["src/cmd/mod.rs#pub(crate) async fn create_request", "src/cmd/mod.rs#pub(crate) async fn delete_requests", "src/cmd/mod.rs#pub(crate) async fn get_requests", "src/cmd/mod.rs#pub(crate) fn matches_any"]
+   "blurb": "Creates, lists (filtered), sends and deletes requests in the workspace.",
+   "desc": "<code>create_request</code> builds a <code>Request</code> and saves it. <code>get_requests</code> reads every row and keeps names containing any filter (<code>matches_any</code>). <code>run_request</code> loads one by name (<code>RequestNotFound</code> if none), refuses with <code>MissingVariables</code> while any of its variables has no value, then builds it with <code>to_reqwest</code>, sends it, and returns an <code>Exchange</code>. <code>delete_requests</code> runs one <code>DELETE</code> per name and prints <code>[!] No request with name</code> for each that removed no row.",
+   "refs": [
+    "src/cmd/mod.rs#pub(crate) async fn create_request",
+    "src/cmd/mod.rs#pub(crate) async fn delete_requests",
+    "src/cmd/mod.rs#pub(crate) async fn get_requests",
+    "src/cmd/mod.rs#pub(crate) fn matches_any",
+    "src/cmd/mod.rs#pub(crate) async fn run_request"
+   ]
   },
   "k_request": {
    "kind": "component",
    "name": "Request",
    "tech": "Rust model",
-   "blurb": "The request: builder, variable set, INSERT into requests.",
-   "desc": "Built with <code>new(name, method, url)</code>, <code>headers</code> and <code>body</code>. <code>input_variables</code> is the union of the <code>{vars}</code> in the URL, header keys and values, and a payload body. <code>save</code> converts to <code>DbRequest</code> and INSERTs; there is no update path.",
-   "refs": ["src/db/models/request.rs#pub(crate) struct Request {", "src/db/models/request.rs#pub(crate) async fn save", "src/db/models/request.rs#pub(crate) fn input_variables"]
+   "blurb": "The request: builder, variable set, upsert into requests, HTTP request.",
+   "desc": "Built with <code>new(name, method, url)</code>, <code>headers</code> and <code>body</code>. <code>input_variables</code> is the union of the <code>{vars}</code> in the URL, header keys and values, and a payload body. <code>save</code> converts to <code>DbRequest</code> and INSERTs, replacing every column of a row with the same name. <code>to_reqwest</code> builds the <code>reqwest</code> request with each part substituted.",
+   "refs": [
+    "src/db/models/request.rs#pub(crate) struct Request {",
+    "src/db/models/request.rs#pub(crate) async fn save",
+    "src/db/models/request.rs#pub(crate) fn input_variables",
+    "src/db/models/request.rs#pub(crate) fn to_reqwest"
+   ]
   },
   "k_rows": {
    "kind": "component",
@@ -97,23 +135,35 @@
    "tech": "Rust macros",
    "blurb": "SELECTed rows into Requests; bad rows dropped with a stderr line.",
    "desc": "<code>query_as_request!</code> fetches <code>DbRequest</code> rows and <code>vec_into!</code> converts each with <code>TryFrom&lt;DbRequest&gt;</code>: headers from JSON, method parsed, body by <code>body_kind</code>. A row that fails is printed as <code>Error converting DbObject…</code> and skipped.",
-   "refs": ["src/db/mod.rs#macro_rules! query_as_request", "src/db/mod.rs#macro_rules! vec_into", "src/db/models/request.rs#impl TryFrom<DbRequest> for Request"]
+   "refs": [
+    "src/db/mod.rs#macro_rules! query_as_request",
+    "src/db/mod.rs#macro_rules! vec_into",
+    "src/db/models/request.rs#impl TryFrom<DbRequest> for Request"
+   ]
   },
   "k_varstring": {
    "kind": "component",
    "name": "VarString",
    "tech": "Rust, regex",
-   "blurb": "A string plus the {variable} names found in it.",
-   "desc": "Every URL, header key and value, and payload body is a <code>VarString</code>. <code>From</code> scans it with <code>\\{(\\w[\\w\\d-]*)\\}</code>. Nothing substitutes values yet.",
-   "refs": ["src/db/models/variable.rs#pub(crate) struct VarString", "src/db/models/variable.rs#impl<T> From<T> for VarString"]
+   "blurb": "A string, the {variable} names in it, and their substitution.",
+   "desc": "Every URL, header key and value, and payload body is a <code>VarString</code>. <code>From</code> scans it with <code>\\{(\\w[\\w\\d-]*)\\}</code>; <code>substitute</code> replaces each match with its value and leaves one without a value as typed.",
+   "refs": [
+    "src/db/models/variable.rs#pub(crate) struct VarString",
+    "src/db/models/variable.rs#impl<T> From<T> for VarString",
+    "src/db/models/variable.rs#pub(crate) fn substitute"
+   ]
   },
   "k_state": {
    "kind": "component",
    "name": "ReplState",
    "tech": "Rust",
-   "blurb": "Current workspace and environment; the env's variable names.",
-   "desc": "<code>variables()</code> returns the distinct variable names defined in the current environment, or an empty set when no environment is set.",
-   "refs": ["src/repl/state.rs#pub(super) struct ReplState", "src/repl/state.rs#pub(super) async fn variables"]
+   "blurb": "Current workspace and environment; the env's variable names and values.",
+   "desc": "<code>variables()</code> returns the distinct variable names defined in the current environment; <code>variable_values()</code> maps each name to its value, the newest row winning. Both are empty when no environment is set.",
+   "refs": [
+    "src/repl/state.rs#pub(super) struct ReplState",
+    "src/repl/state.rs#pub(super) async fn variables",
+    "src/repl/state.rs#pub(super) async fn variable_values"
+   ]
   },
   "k_highlight": {
    "kind": "component",
@@ -121,15 +171,24 @@
    "tech": "comfy_table",
    "blurb": "Prints the request table, names of ready requests in green.",
    "desc": "Wraps the rows and a predicate; for <code>p req</code> the predicate is <code>input_variables() ⊆ names in env</code>. Colors the <code>name</code> column. The row comes from <code>DisplayTable for Request</code>: name, method, url, headers, body kind.",
-   "refs": ["src/repl/mod.rs#struct RowHighlighter", "src/db/models/format.rs#impl DisplayTable for super::Request"]
+   "refs": [
+    "src/repl/mod.rs#struct RowHighlighter",
+    "src/db/models/format.rs#impl DisplayTable for super::Request"
+   ]
   },
   "k_completer": {
    "kind": "component",
    "name": "Request completers",
    "tech": "rustyline Completer",
-   "blurb": "Tab: new names, URLs, existing names, request variables.",
-   "desc": "For <code>c req</code>: a name prefix (<code>get-</code>, <code>create-</code>, …), or once one is typed, <code>{prefix}-{suffix}</code> for suffixes of existing requests that lack it; URLs and their origins. For <code>rm req</code>: names not already on the line. For <code>c var</code>: every request's input variables.",
-   "refs": ["src/repl/line_reader.rs#async fn create_request(&self, prefix: &str, cursor: Expect)", "src/repl/line_reader.rs#async fn delete_requests(", "src/repl/line_reader.rs#async fn create_variable("]
+   "blurb": "Tab: new names, URLs, body files, existing names, request variables.",
+   "desc": "For <code>c req</code>: a name prefix (<code>get-</code>, <code>create-</code>, …), or once one is typed, <code>{prefix}-{suffix}</code> for suffixes of existing requests that lack it; URLs and their origins; after <code>-d @</code>, files and directories (dotfiles only once a <code>.</code> is typed). For <code>rm req</code>: names not already on the line. For <code>run</code>: every request name. For <code>c var</code>: every request's input variables.",
+   "refs": [
+    "src/repl/line_reader.rs#async fn create_request(&self, prefix: &str, cursor: Expect)",
+    "src/repl/line_reader.rs#async fn delete_requests(",
+    "src/repl/line_reader.rs#async fn create_variable(",
+    "src/repl/line_reader.rs#fn body_files",
+    "src/repl/line_reader.rs#async fn run_request(&self, cursor: Expect)"
+   ]
   },
   "k_action": {
    "kind": "component",
@@ -137,180 +196,306 @@
    "tech": "Rust model (dormant)",
    "gap": true,
    "blurb": "Response-into-variable actions on a request. Not wired in.",
-   "desc": "<code>ResponseIntoVariable</code> names a request, a variable, and a header or JSON path to take from its response. It saves to the <code>actions</code> table and round-trips in a test, but there is no response to take it from: the module is <code>allow(dead_code)</code>.",
-   "refs": ["src/db/models/action.rs#pub(crate) struct ResponseIntoVariable", "src/db/models/mod.rs#actions are not wired into the REPL yet"]
+   "desc": "<code>ResponseIntoVariable</code> names a request, a variable, and a header or JSON path to take from its response. It saves to the <code>actions</code> table and round-trips in a test, but <code>run</code> never reads it: the module is <code>allow(dead_code)</code>.",
+   "refs": [
+    "src/db/models/action.rs#pub(crate) struct ResponseIntoVariable",
+    "src/db/models/mod.rs#actions are not wired into the REPL yet"
+   ]
   },
   "t_requests": {
    "kind": "table",
    "name": "requests",
    "tech": "SQLite",
    "blurb": "One row per request name.",
-   "rows": ["name TEXT PRIMARY KEY", "method TEXT, url TEXT", "headers TEXT (JSON)", "body_kind TEXT (raw|var), body BLOB"],
-   "refs": ["src/db/mod.rs#CREATE TABLE IF NOT EXISTS requests"]
+   "rows": [
+    "name TEXT PRIMARY KEY",
+    "method TEXT, url TEXT",
+    "headers TEXT (JSON)",
+    "body_kind TEXT (raw|var), body BLOB"
+   ],
+   "refs": [
+    "src/db/mod.rs#CREATE TABLE IF NOT EXISTS requests"
+   ]
   },
   "t_variables": {
    "kind": "table",
    "name": "variables",
    "tech": "SQLite",
    "blurb": "Names per env; decide which requests are ready.",
-   "rows": ["id INTEGER PK", "name, env", "value, is_secret, source, timestamp"],
-   "refs": ["src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables"]
+   "rows": [
+    "id INTEGER PK",
+    "name, env",
+    "value, is_secret, source, timestamp"
+   ],
+   "refs": [
+    "src/db/mod.rs#CREATE TABLE IF NOT EXISTS variables"
+   ]
   },
   "t_args": {
    "kind": "table",
    "name": "CreateRequestArgs",
    "tech": "Rust struct",
    "blurb": "What the parser hands Cmd.",
-   "rows": ["name, url: String", "method: Method", "headers: Vec<(String, String)>", "body: Option<String> (always None)"],
-   "refs": ["src/cmd/mod.rs#pub(crate) struct CreateRequestArgs"]
+   "rows": [
+    "name, url: String",
+    "method: Method",
+    "headers: Vec<(String, String)>",
+    "body: Option<String> (-d text, or @FILE's contents)"
+   ],
+   "refs": [
+    "src/cmd/mod.rs#pub(crate) struct CreateRequestArgs"
+   ]
   },
   "t_request": {
    "kind": "table",
    "name": "Request",
    "tech": "Rust struct",
    "blurb": "The request in memory.",
-   "rows": ["name: String", "method: Method", "url: VarString", "headers: Vec<(VarString, VarString)>", "body: Option<RequestBody>"],
-   "refs": ["src/db/models/request.rs#pub(crate) struct Request {"]
+   "rows": [
+    "name: String",
+    "method: Method",
+    "url: VarString",
+    "headers: Vec<(VarString, VarString)>",
+    "body: Option<RequestBody>"
+   ],
+   "refs": [
+    "src/db/models/request.rs#pub(crate) struct Request {"
+   ]
   },
   "t_body": {
    "kind": "table",
    "name": "RequestBody",
    "tech": "Rust enum",
-   "blurb": "Raw bytes, or a string with variables.",
-   "rows": ["Blob(Vec<u8>) → body_kind raw", "Payload(VarString) → body_kind var"],
-   "refs": ["src/db/models/request.rs#pub(crate) enum RequestBody"]
+   "blurb": "Raw bytes (no REPL path), or text with variables (-d).",
+   "rows": [
+    "Blob(Vec<u8>) → body_kind raw",
+    "Payload(VarString) → body_kind var"
+   ],
+   "refs": [
+    "src/db/models/request.rs#pub(crate) enum RequestBody"
+   ]
   },
   "t_varstring": {
    "kind": "table",
    "name": "VarString",
    "tech": "Rust struct",
    "blurb": "Source text and its {variables}.",
-   "rows": ["source: String", "vars: HashSet<String>"],
-   "refs": ["src/db/models/variable.rs#pub(crate) struct VarString"]
+   "rows": [
+    "source: String",
+    "vars: HashSet<String>"
+   ],
+   "refs": [
+    "src/db/models/variable.rs#pub(crate) struct VarString"
+   ]
   },
   "t_dbrequest": {
    "kind": "table",
    "name": "DbRequest",
    "tech": "sqlx FromRow",
    "blurb": "The row shape; headers serialized as JSON.",
-   "rows": ["name, method, url: String", "headers: String (JSON)", "body_kind: Option<String>", "body: Option<Vec<u8>>"],
-   "refs": ["src/db/models/request.rs#pub(crate) struct DbRequest"]
+   "rows": [
+    "name, method, url: String",
+    "headers: String (JSON)",
+    "body_kind: Option<String>",
+    "body: Option<Vec<u8>>"
+   ],
+   "refs": [
+    "src/db/models/request.rs#pub(crate) struct DbRequest"
+   ]
   },
   "s_start": {
    "kind": "start",
    "name": "c req … typed",
    "blurb": "A create request line, Enter.",
-   "refs": ["src/repl/parser/mod.rs#CreateRequest {"]
+   "refs": [
+    "src/repl/parser/mod.rs#CreateRequest {"
+   ]
   },
   "s_valid": {
    "kind": "decision",
-   "name": "Parses, headers KEY: VALUE?",
-   "blurb": "Walker errors, missing args, header without ':'.",
-   "refs": ["src/repl/parser/create_request.rs#if let Some(i) = headers.iter().position(|h| !h.contains(':'))"]
+   "name": "Parses, headers KEY: VALUE, -d @FILE readable?",
+   "blurb": "Walker errors, missing args, header without ':', unreadable body file.",
+   "refs": [
+    "src/repl/parser/create_request.rs#if let Some(i) = headers.iter().position(|h| !h.contains(':'))",
+    "src/repl/parser/create_request.rs#fn read_body"
+   ]
   },
   "s_parse_err": {
    "kind": "result",
    "name": "Parse error, caret",
    "blurb": "Nothing stored; caret under the word.",
-   "refs": ["src/repl/mod.rs#fn caret("]
+   "refs": [
+    "src/repl/mod.rs#fn caret("
+   ]
   },
   "s_name": {
    "kind": "decision",
    "name": "Name free in workspace?",
    "blurb": "Only the PRIMARY KEY decides.",
-   "refs": ["src/db/models/request.rs#pub(crate) async fn save"]
+   "refs": [
+    "src/db/models/request.rs#pub(crate) async fn save"
+   ]
   },
   "s_dup": {
    "kind": "result",
-   "name": "DbError: UNIQUE constraint",
-   "gap": true,
-   "blurb": "Raw sqlx error; the old request stays.",
-   "refs": ["src/error.rs#Db(#[from] sqlx::Error)"]
+   "name": "Old request replaced",
+   "blurb": "ON CONFLICT updates every column; nothing printed.",
+   "refs": [
+    "src/db/models/request.rs#ON CONFLICT(name) DO UPDATE SET"
+   ]
   },
   "s_stored": {
    "kind": "state",
    "name": "Stored",
-   "blurb": "A row in requests. Never changes after.",
-   "refs": ["src/db/models/request.rs#INSERT INTO requests"]
+   "blurb": "A row in requests. c req with its name replaces it.",
+   "refs": [
+    "src/db/models/request.rs#INSERT INTO requests"
+   ]
   },
   "s_ready": {
    "kind": "decision",
    "name": "Every {var} set in env?",
    "blurb": "Checked each time p req runs.",
-   "refs": ["src/repl/mod.rs#r.input_variables().is_subset(&existing_variables)"]
+   "refs": [
+    "src/repl/mod.rs#r.input_variables().is_subset(&existing_variables)"
+   ]
   },
   "s_green": {
    "kind": "state",
    "name": "Ready (name green)",
    "blurb": "Would run in this environment.",
-   "refs": ["src/repl/mod.rs#color: comfy_table::Color::Green"]
+   "refs": [
+    "src/repl/mod.rs#color: comfy_table::Color::Green"
+   ]
   },
   "s_plain": {
    "kind": "state",
    "name": "Missing variables",
    "blurb": "Plain name. No env set counts as none.",
-   "refs": ["src/repl/state.rs#None => HashSet::new(),"]
+   "refs": [
+    "src/repl/state.rs#None => HashSet::new(),"
+   ]
   },
   "s_deleted": {
    "kind": "result",
    "name": "Deleted",
-   "blurb": "rm req <name>: row gone.",
-   "refs": ["src/cmd/mod.rs#DELETE FROM requests WHERE name = ?"]
+   "blurb": "rm req <name>: row gone. An unknown name prints [!] No request.",
+   "refs": [
+    "src/cmd/mod.rs#DELETE FROM requests WHERE name = ?",
+    "src/cmd/mod.rs#No request with name"
+   ]
   },
   "s_sent": {
-   "kind": "state",
+   "kind": "result",
    "name": "Sent",
-   "gap": true,
-   "blurb": "Not built: no send command exists.",
-   "refs": ["src/db/models/action.rs#pub(crate) enum ActionKind"]
+   "blurb": "run <name>: variables filled in, sent, exchange printed.",
+   "refs": [
+    "src/cmd/mod.rs#pub(crate) async fn run_request",
+    "src/repl/mod.rs#fn print_exchange"
+   ]
   },
   "m_start": {
    "kind": "start",
    "name": "CreateRequest → args",
    "blurb": "Choose the method.",
-   "refs": ["src/repl/parser/create_request.rs#impl TryFrom<CreateRequest> for cmd::CreateRequestArgs"]
+   "refs": [
+    "src/repl/parser/create_request.rs#impl TryFrom<CreateRequest> for cmd::CreateRequestArgs"
+   ]
   },
   "m_given": {
    "kind": "decision",
    "name": "-m given?",
    "blurb": "--method or -m, last one wins.",
-   "refs": ["src/repl/parser/create_request.rs#method: matches.opt(OptKey::Method)"]
+   "refs": [
+    "src/repl/parser/create_request.rs#method: matches.opt(OptKey::Method)"
+   ]
   },
   "m_bytes": {
    "kind": "decision",
    "name": "A valid HTTP token?",
    "blurb": "Method::from_bytes; failure is silent.",
-   "refs": ["src/repl/parser/create_request.rs#.and_then(|m| Method::from_bytes(m.as_bytes()).ok())"]
+   "refs": [
+    "src/repl/parser/create_request.rs#.and_then(|m| Method::from_bytes(m.as_bytes()).ok())"
+   ]
   },
   "m_typed": {
    "kind": "result",
    "name": "As typed, case kept",
    "blurb": "Any verb, on purpose: -m get stores 'get'.",
-   "refs": ["src/repl/parser/create_request.rs#Method::from_bytes(m.as_bytes())"]
+   "refs": [
+    "src/repl/parser/create_request.rs#Method::from_bytes(m.as_bytes())"
+   ]
   },
   "m_dash": {
    "kind": "decision",
    "name": "Name has a '-'?",
    "blurb": "Prefix is the text before the first '-'.",
-   "refs": ["src/repl/parser/create_request.rs#.split_once('-')"]
+   "refs": [
+    "src/repl/parser/create_request.rs#.split_once('-')"
+   ]
   },
   "m_prefix": {
    "kind": "decision",
    "name": "Prefix is a known verb?",
-   "blurb": "Case-insensitive table in str_to_method.",
-   "refs": ["src/repl/parser/create_request.rs#fn str_to_method"]
+   "blurb": "Case-insensitive table in str_to_method; get counts.",
+   "refs": [
+    "src/repl/parser/create_request.rs#fn str_to_method"
+   ]
   },
   "m_mapped": {
    "kind": "result",
    "name": "Mapped method",
-   "blurb": "post/create→POST, put/replace→PUT, patch/update→PATCH, delete→DELETE, head→HEAD.",
-   "refs": ["src/repl/parser/create_request.rs#\"post\" | \"create\" => Method::POST"]
+   "blurb": "get→GET, post/create→POST, put/replace→PUT, patch/update→PATCH, delete→DELETE, head→HEAD.",
+   "refs": [
+    "src/repl/parser/create_request.rs#\"post\" | \"create\" => Method::POST"
+   ]
   },
   "m_get": {
    "kind": "result",
    "name": "GET",
-   "blurb": "No dash, or an unknown or get prefix.",
-   "refs": ["src/repl/parser/create_request.rs#_ => Method::GET"]
+   "blurb": "No method in the name, and no body.",
+   "refs": [
+    "src/repl/parser/create_request.rs#None => Method::GET,"
+   ]
+  },
+  "s_refused": {
+   "kind": "result",
+   "name": "Refused: missing variables",
+   "blurb": "run lists the variables with no value; nothing sent.",
+   "refs": [
+    "src/cmd/mod.rs#return Err(Error::MissingVariables(missing.join(\", \")));"
+   ]
+  },
+  "m_body": {
+   "kind": "decision",
+   "name": "Has a body?",
+   "blurb": "-d given, inline or @FILE.",
+   "refs": [
+    "src/repl/parser/create_request.rs#let fallback = match body {"
+   ]
+  },
+  "m_post": {
+   "kind": "result",
+   "name": "POST",
+   "blurb": "A body with no method in the name.",
+   "refs": [
+    "src/repl/parser/create_request.rs#Some(_) => Method::POST,"
+   ]
+  },
+  "t_exchange": {
+   "kind": "table",
+   "name": "Exchange",
+   "tech": "Rust struct",
+   "blurb": "What run sent and got back.",
+   "rows": [
+    "sent: Sent (method, url, headers after substitution)",
+    "status: StatusCode",
+    "headers: Vec<(String, String)>",
+    "body: Vec<u8>"
+   ],
+   "refs": [
+    "src/cmd/mod.rs#pub(crate) struct Exchange"
+   ]
   }
  },
  "views": [
@@ -318,15 +503,37 @@
    "id": "context",
    "level": "context",
    "title": "System context",
-   "caption": "The developer manages requests in repost. The APIs the requests are for are never contacted.",
+   "caption": "The developer manages requests in repost, which sends them to the APIs they're for.",
    "nodes": [
-    {"id": "user", "x": 350, "y": 40},
-    {"id": "system", "x": 350, "y": 300},
-    {"id": "ext_http", "x": 970, "y": 300}
+    {
+     "id": "user",
+     "x": 350,
+     "y": 40
+    },
+    {
+     "id": "system",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "ext_http",
+     "x": 970,
+     "y": 300
+    }
    ],
    "edges": [
-    {"from": "user", "to": "system", "label": "create, list, delete requests", "tech": "terminal"},
-    {"from": "system", "to": "ext_http", "label": "send (not built)", "tech": "HTTP"}
+    {
+     "from": "user",
+     "to": "system",
+     "label": "create, list, run, delete requests",
+     "tech": "terminal"
+    },
+    {
+     "from": "system",
+     "to": "ext_http",
+     "label": "send (run)",
+     "tech": "HTTP"
+    }
    ]
   },
   {
@@ -334,17 +541,51 @@
    "level": "container",
    "title": "Containers",
    "parent": "context",
-   "caption": "The REPL does all the work; a request's whole life is one row in the workspace database.",
+   "caption": "The REPL does all the work: a request lives as one row in the workspace database and goes out over HTTP when run.",
    "nodes": [
-    {"id": "user", "x": 350, "y": 40},
-    {"id": "c_repl", "x": 350, "y": 300},
-    {"id": "c_db", "x": 350, "y": 560},
-    {"id": "ext_http", "x": 970, "y": 300}
+    {
+     "id": "user",
+     "x": 350,
+     "y": 40
+    },
+    {
+     "id": "c_repl",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "c_db",
+     "x": 350,
+     "y": 560
+    },
+    {
+     "id": "ext_http",
+     "x": 970,
+     "y": 300
+    }
    ],
    "edges": [
-    {"from": "user", "to": "c_repl", "label": "c req, p req, rm req, Tab", "tech": "rustyline"},
-    {"from": "c_repl", "to": "c_db", "label": "INSERT, SELECT, DELETE requests; variable names", "tech": "sqlx / SQLite", "layout": {"lw": 24}},
-    {"from": "c_repl", "to": "ext_http", "label": "send (not built)", "tech": "HTTP"}
+    {
+     "from": "user",
+     "to": "c_repl",
+     "label": "c req, p req, run, rm req, Tab",
+     "tech": "rustyline"
+    },
+    {
+     "from": "c_repl",
+     "to": "c_db",
+     "label": "UPSERT, SELECT, DELETE requests; variable names and values",
+     "tech": "sqlx / SQLite",
+     "layout": {
+      "lw": 24
+     }
+    },
+    {
+     "from": "c_repl",
+     "to": "ext_http",
+     "label": "send (run)",
+     "tech": "HTTP, reqwest"
+    }
    ]
   },
   {
@@ -352,45 +593,230 @@
    "level": "component",
    "title": "repost REPL: request lifecycle",
    "parent": "containers",
-   "caption": "Create and delete go parser → Cmd → database. Print adds the environment's variable names so the table can mark ready requests.",
+   "caption": "Create and delete go parser → Cmd → database. Print adds the environment's variable names so the table can mark ready requests; run adds their values and sends.",
    "boundaries": [
-    {"label": "repost REPL", "x": 10, "y": 270, "w": 1550, "h": 710}
+    {
+     "label": "repost REPL",
+     "x": 10,
+     "y": 270,
+     "w": 1550,
+     "h": 710
+    }
    ],
    "nodes": [
-    {"id": "user", "x": 660, "y": 40},
-    {"id": "k_execute", "x": 350, "y": 300},
-    {"id": "k_reader", "x": 660, "y": 300},
-    {"id": "k_completer", "x": 970, "y": 300},
-    {"id": "k_parser", "x": 40, "y": 560},
-    {"id": "k_cmd", "x": 350, "y": 560},
-    {"id": "k_highlight", "x": 660, "y": 560},
-    {"id": "k_state", "x": 970, "y": 560},
-    {"id": "k_varstring", "x": 40, "y": 820},
-    {"id": "k_request", "x": 350, "y": 820},
-    {"id": "k_rows", "x": 660, "y": 820},
-    {"id": "k_action", "x": 1280, "y": 820},
-    {"id": "c_db", "x": 40, "y": 1080, "w": 1490}
+    {
+     "id": "user",
+     "x": 660,
+     "y": 40
+    },
+    {
+     "id": "k_execute",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "k_reader",
+     "x": 660,
+     "y": 300
+    },
+    {
+     "id": "k_completer",
+     "x": 970,
+     "y": 300
+    },
+    {
+     "id": "k_parser",
+     "x": 40,
+     "y": 560
+    },
+    {
+     "id": "k_cmd",
+     "x": 350,
+     "y": 560
+    },
+    {
+     "id": "k_highlight",
+     "x": 660,
+     "y": 560
+    },
+    {
+     "id": "k_state",
+     "x": 970,
+     "y": 560
+    },
+    {
+     "id": "k_varstring",
+     "x": 40,
+     "y": 820
+    },
+    {
+     "id": "k_request",
+     "x": 350,
+     "y": 820
+    },
+    {
+     "id": "k_rows",
+     "x": 660,
+     "y": 820
+    },
+    {
+     "id": "k_action",
+     "x": 1280,
+     "y": 820
+    },
+    {
+     "id": "c_db",
+     "x": 40,
+     "y": 1080,
+     "w": 1490
+    },
+    {
+     "id": "ext_http",
+     "x": 1280,
+     "y": 40
+    }
    ],
    "edges": [
-    {"from": "user", "to": "k_reader", "label": "line, Tab", "tech": "terminal"},
-    {"from": "k_reader", "to": "k_execute", "label": "line (main loop)"},
-    {"from": "k_reader", "to": "k_completer", "label": "line to cursor, on Tab"},
-    {"from": "k_execute", "to": "k_parser", "label": "parse_command"},
-    {"from": "k_execute", "to": "k_cmd", "label": "create / get / delete args"},
-    {"from": "k_execute", "to": "k_state", "label": "variables() (p req)"},
-    {"from": "k_execute", "to": "k_highlight", "label": "requests + ready predicate"},
-    {"from": "k_highlight", "to": "k_request", "label": "input_variables()"},
-    {"from": "k_cmd", "to": "k_request", "label": "new(..).headers(..).save"},
-    {"from": "k_cmd", "to": "k_rows", "label": "query_as_request!"},
-    {"from": "k_rows", "to": "k_request", "label": "TryFrom<DbRequest>"},
-    {"from": "k_request", "to": "k_varstring", "label": "url, headers, body"},
-    {"from": "k_cmd", "to": "c_db", "label": "DELETE … WHERE name = ?", "tech": "requests", "layout": {"sOff": [-120, 0], "via": [[320, 700], [320, 1040]]}},
-    {"from": "k_request", "to": "c_db", "label": "INSERT", "tech": "requests"},
-    {"from": "k_rows", "to": "c_db", "label": "SELECT *", "tech": "requests"},
-    {"from": "k_state", "to": "c_db", "label": "names in env", "tech": "variables"},
-    {"from": "k_completer", "to": "k_rows", "label": "requests' variables (c var)"},
-    {"from": "k_completer", "to": "c_db", "label": "names, urls", "tech": "requests", "layout": {"sOff": [125, 0], "via": [[1250, 365], [1250, 1040]]}},
-    {"from": "k_action", "to": "c_db", "label": "save (unused)", "tech": "actions"}
+    {
+     "from": "user",
+     "to": "k_reader",
+     "label": "line, Tab",
+     "tech": "terminal"
+    },
+    {
+     "from": "k_reader",
+     "to": "k_execute",
+     "label": "line (main loop)"
+    },
+    {
+     "from": "k_reader",
+     "to": "k_completer",
+     "label": "line to cursor, on Tab"
+    },
+    {
+     "from": "k_execute",
+     "to": "k_parser",
+     "label": "parse_command"
+    },
+    {
+     "from": "k_execute",
+     "to": "k_cmd",
+     "label": "create / get / run / delete args"
+    },
+    {
+     "from": "k_execute",
+     "to": "k_state",
+     "label": "variables() (p req), variable_values() (run)"
+    },
+    {
+     "from": "k_execute",
+     "to": "k_highlight",
+     "label": "requests + ready predicate"
+    },
+    {
+     "from": "k_highlight",
+     "to": "k_request",
+     "label": "input_variables()"
+    },
+    {
+     "from": "k_cmd",
+     "to": "k_request",
+     "label": "new(..).headers(..).body(..).save; to_reqwest"
+    },
+    {
+     "from": "k_cmd",
+     "to": "k_rows",
+     "label": "query_as_request!"
+    },
+    {
+     "from": "k_rows",
+     "to": "k_request",
+     "label": "TryFrom<DbRequest>"
+    },
+    {
+     "from": "k_request",
+     "to": "k_varstring",
+     "label": "url, headers, body; substitute"
+    },
+    {
+     "from": "k_cmd",
+     "to": "c_db",
+     "label": "DELETE … WHERE name = ?",
+     "tech": "requests",
+     "layout": {
+      "sOff": [
+       -120,
+       0
+      ],
+      "via": [
+       [
+        320,
+        700
+       ],
+       [
+        320,
+        1040
+       ]
+      ]
+     }
+    },
+    {
+     "from": "k_request",
+     "to": "c_db",
+     "label": "INSERT … ON CONFLICT",
+     "tech": "requests"
+    },
+    {
+     "from": "k_rows",
+     "to": "c_db",
+     "label": "SELECT *",
+     "tech": "requests"
+    },
+    {
+     "from": "k_state",
+     "to": "c_db",
+     "label": "names, values in env",
+     "tech": "variables"
+    },
+    {
+     "from": "k_completer",
+     "to": "k_rows",
+     "label": "requests' variables (c var)"
+    },
+    {
+     "from": "k_completer",
+     "to": "c_db",
+     "label": "names, urls",
+     "tech": "requests",
+     "layout": {
+      "sOff": [
+       125,
+       0
+      ],
+      "via": [
+       [
+        1250,
+        365
+       ],
+       [
+        1250,
+        1040
+       ]
+      ]
+     }
+    },
+    {
+     "from": "k_action",
+     "to": "c_db",
+     "label": "save (unused)",
+     "tech": "actions"
+    },
+    {
+     "from": "k_cmd",
+     "to": "ext_http",
+     "label": "execute (30 s timeout)",
+     "tech": "HTTP"
+    }
    ]
   },
   {
@@ -398,25 +824,115 @@
    "level": "code",
    "title": "A request in memory and on disk",
    "parent": "components",
-   "caption": "Every text part is a VarString so its {variables} are known. Headers go to disk as JSON, the body as bytes tagged raw or var.",
+   "caption": "Every text part is a VarString so its {variables} are known and can be filled in. Headers go to disk as JSON, the body as bytes tagged raw or var.",
    "nodes": [
-    {"id": "t_args", "x": 40, "y": 40},
-    {"id": "t_request", "x": 350, "y": 40},
-    {"id": "t_varstring", "x": 660, "y": 40},
-    {"id": "t_body", "x": 660, "y": 300},
-    {"id": "t_dbrequest", "x": 350, "y": 300},
-    {"id": "t_requests", "x": 350, "y": 560},
-    {"id": "t_variables", "x": 970, "y": 300}
+    {
+     "id": "t_args",
+     "x": 40,
+     "y": 40
+    },
+    {
+     "id": "t_request",
+     "x": 350,
+     "y": 40
+    },
+    {
+     "id": "t_varstring",
+     "x": 660,
+     "y": 40
+    },
+    {
+     "id": "t_body",
+     "x": 660,
+     "y": 300
+    },
+    {
+     "id": "t_dbrequest",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "t_requests",
+     "x": 350,
+     "y": 560
+    },
+    {
+     "id": "t_variables",
+     "x": 970,
+     "y": 300
+    },
+    {
+     "id": "t_exchange",
+     "x": 40,
+     "y": 300
+    }
    ],
    "edges": [
-    {"from": "t_args", "to": "t_request", "label": "Request::new(..).headers(..)"},
-    {"from": "t_request", "to": "t_varstring", "label": "url, header keys and values"},
-    {"from": "t_request", "to": "t_body", "label": "body"},
-    {"from": "t_body", "to": "t_varstring", "label": "Payload"},
-    {"from": "t_request", "to": "t_dbrequest", "label": "From<Request>", "layout": {"sOff": [-60, 0], "tOff": [-60, 0]}},
-    {"from": "t_dbrequest", "to": "t_request", "label": "TryFrom (decode)", "layout": {"sOff": [60, 0], "tOff": [60, 0]}},
-    {"from": "t_dbrequest", "to": "t_requests", "label": "INSERT / SELECT *"},
-    {"from": "t_varstring", "to": "t_variables", "label": "{names} ⊆ env's names → ready"}
+    {
+     "from": "t_args",
+     "to": "t_request",
+     "label": "Request::new(..).headers(..).body(..)"
+    },
+    {
+     "from": "t_request",
+     "to": "t_varstring",
+     "label": "url, header keys and values"
+    },
+    {
+     "from": "t_request",
+     "to": "t_body",
+     "label": "body"
+    },
+    {
+     "from": "t_body",
+     "to": "t_varstring",
+     "label": "Payload"
+    },
+    {
+     "from": "t_request",
+     "to": "t_dbrequest",
+     "label": "From<Request>",
+     "layout": {
+      "sOff": [
+       -60,
+       0
+      ],
+      "tOff": [
+       -60,
+       0
+      ]
+     }
+    },
+    {
+     "from": "t_dbrequest",
+     "to": "t_request",
+     "label": "TryFrom (decode)",
+     "layout": {
+      "sOff": [
+       60,
+       0
+      ],
+      "tOff": [
+       60,
+       0
+      ]
+     }
+    },
+    {
+     "from": "t_dbrequest",
+     "to": "t_requests",
+     "label": "UPSERT / SELECT *"
+    },
+    {
+     "from": "t_varstring",
+     "to": "t_variables",
+     "label": "{names} ⊆ env's names → ready; values → substitute"
+    },
+    {
+     "from": "t_request",
+     "to": "t_exchange",
+     "label": "to_reqwest, execute (run)"
+    }
    ]
   },
   {
@@ -424,32 +940,137 @@
    "level": "code",
    "title": "A request's life",
    "parent": "components",
-   "caption": "Created once, never changed, ready or not depending on the current environment, deleted by name. Sent is where it would go next.",
+   "caption": "Created, replaced by a create with the same name, ready or not depending on the current environment, sent with run when ready, deleted by name.",
    "nodes": [
-    {"id": "s_start", "x": 40, "y": 40},
-    {"id": "s_valid", "x": 350, "y": 40},
-    {"id": "s_parse_err", "x": 350, "y": 300},
-    {"id": "s_name", "x": 660, "y": 40},
-    {"id": "s_dup", "x": 660, "y": 300},
-    {"id": "s_stored", "x": 970, "y": 40},
-    {"id": "s_deleted", "x": 1280, "y": 40},
-    {"id": "s_ready", "x": 970, "y": 300},
-    {"id": "s_green", "x": 1280, "y": 300},
-    {"id": "s_plain", "x": 970, "y": 560},
-    {"id": "s_sent", "x": 1280, "y": 560}
+    {
+     "id": "s_start",
+     "x": 40,
+     "y": 40
+    },
+    {
+     "id": "s_valid",
+     "x": 350,
+     "y": 40
+    },
+    {
+     "id": "s_parse_err",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "s_name",
+     "x": 660,
+     "y": 40
+    },
+    {
+     "id": "s_dup",
+     "x": 660,
+     "y": 300
+    },
+    {
+     "id": "s_stored",
+     "x": 970,
+     "y": 40
+    },
+    {
+     "id": "s_deleted",
+     "x": 1280,
+     "y": 40
+    },
+    {
+     "id": "s_ready",
+     "x": 970,
+     "y": 300
+    },
+    {
+     "id": "s_green",
+     "x": 1280,
+     "y": 300
+    },
+    {
+     "id": "s_plain",
+     "x": 970,
+     "y": 560
+    },
+    {
+     "id": "s_sent",
+     "x": 1280,
+     "y": 560
+    },
+    {
+     "id": "s_refused",
+     "x": 660,
+     "y": 560
+    }
    ],
    "edges": [
-    {"from": "s_start", "to": "s_valid", "label": "Enter"},
-    {"from": "s_valid", "to": "s_parse_err", "label": "no"},
-    {"from": "s_valid", "to": "s_name", "label": "yes"},
-    {"from": "s_name", "to": "s_dup", "label": "no"},
-    {"from": "s_name", "to": "s_stored", "label": "yes, INSERT"},
-    {"from": "s_stored", "to": "s_deleted", "label": "rm req <name>"},
-    {"from": "s_stored", "to": "s_ready", "label": "p req"},
-    {"from": "s_ready", "to": "s_green", "label": "yes"},
-    {"from": "s_ready", "to": "s_plain", "label": "no"},
-    {"from": "s_plain", "to": "s_ready", "label": "c var / set env", "layout": {"curve": 60}},
-    {"from": "s_green", "to": "s_sent", "label": "(no send command)"}
+    {
+     "from": "s_start",
+     "to": "s_valid",
+     "label": "Enter"
+    },
+    {
+     "from": "s_valid",
+     "to": "s_parse_err",
+     "label": "no"
+    },
+    {
+     "from": "s_valid",
+     "to": "s_name",
+     "label": "yes"
+    },
+    {
+     "from": "s_name",
+     "to": "s_dup",
+     "label": "no, UPSERT"
+    },
+    {
+     "from": "s_name",
+     "to": "s_stored",
+     "label": "yes, INSERT"
+    },
+    {
+     "from": "s_stored",
+     "to": "s_deleted",
+     "label": "rm req <name>"
+    },
+    {
+     "from": "s_stored",
+     "to": "s_ready",
+     "label": "p req"
+    },
+    {
+     "from": "s_ready",
+     "to": "s_green",
+     "label": "yes"
+    },
+    {
+     "from": "s_ready",
+     "to": "s_plain",
+     "label": "no"
+    },
+    {
+     "from": "s_plain",
+     "to": "s_ready",
+     "label": "c var / set env",
+     "layout": {
+      "curve": 60
+     }
+    },
+    {
+     "from": "s_green",
+     "to": "s_sent",
+     "label": "run <name>"
+    },
+    {
+     "from": "s_dup",
+     "to": "s_stored"
+    },
+    {
+     "from": "s_plain",
+     "to": "s_refused",
+     "label": "run <name>"
+    }
    ]
   },
   {
@@ -457,27 +1078,114 @@
    "level": "code",
    "title": "Choosing the method",
    "parent": "components",
-   "caption": "-m wins if it parses at all, case and all. Otherwise the name's prefix picks it, and GET is the fallback.",
+   "caption": "-m wins if it parses at all, case and all. Then a verb prefix in the name. Then POST if there's a body, else GET.",
    "nodes": [
-    {"id": "m_start", "x": 40, "y": 40},
-    {"id": "m_given", "x": 350, "y": 40},
-    {"id": "m_bytes", "x": 660, "y": 40},
-    {"id": "m_typed", "x": 970, "y": 40},
-    {"id": "m_dash", "x": 350, "y": 300},
-    {"id": "m_prefix", "x": 660, "y": 300},
-    {"id": "m_mapped", "x": 970, "y": 300},
-    {"id": "m_get", "x": 660, "y": 560}
+    {
+     "id": "m_start",
+     "x": 40,
+     "y": 40
+    },
+    {
+     "id": "m_given",
+     "x": 350,
+     "y": 40
+    },
+    {
+     "id": "m_bytes",
+     "x": 660,
+     "y": 40
+    },
+    {
+     "id": "m_typed",
+     "x": 970,
+     "y": 40
+    },
+    {
+     "id": "m_dash",
+     "x": 350,
+     "y": 300
+    },
+    {
+     "id": "m_prefix",
+     "x": 660,
+     "y": 300
+    },
+    {
+     "id": "m_mapped",
+     "x": 970,
+     "y": 300
+    },
+    {
+     "id": "m_get",
+     "x": 660,
+     "y": 560
+    },
+    {
+     "id": "m_body",
+     "x": 350,
+     "y": 560
+    },
+    {
+     "id": "m_post",
+     "x": 350,
+     "y": 820
+    }
    ],
    "edges": [
-    {"from": "m_start", "to": "m_given"},
-    {"from": "m_given", "to": "m_bytes", "label": "yes"},
-    {"from": "m_bytes", "to": "m_typed", "label": "yes"},
-    {"from": "m_bytes", "to": "m_dash", "label": "no, ignored"},
-    {"from": "m_given", "to": "m_dash", "label": "no"},
-    {"from": "m_dash", "to": "m_prefix", "label": "yes"},
-    {"from": "m_dash", "to": "m_get", "label": "no"},
-    {"from": "m_prefix", "to": "m_mapped", "label": "yes"},
-    {"from": "m_prefix", "to": "m_get", "label": "no"}
+    {
+     "from": "m_start",
+     "to": "m_given"
+    },
+    {
+     "from": "m_given",
+     "to": "m_bytes",
+     "label": "yes"
+    },
+    {
+     "from": "m_bytes",
+     "to": "m_typed",
+     "label": "yes"
+    },
+    {
+     "from": "m_bytes",
+     "to": "m_dash",
+     "label": "no, ignored"
+    },
+    {
+     "from": "m_given",
+     "to": "m_dash",
+     "label": "no"
+    },
+    {
+     "from": "m_dash",
+     "to": "m_prefix",
+     "label": "yes"
+    },
+    {
+     "from": "m_prefix",
+     "to": "m_mapped",
+     "label": "yes"
+    },
+    {
+     "from": "m_dash",
+     "to": "m_body",
+     "label": "no"
+    },
+    {
+     "from": "m_prefix",
+     "to": "m_body",
+     "label": "no"
+    },
+    {
+     "from": "m_body",
+     "to": "m_post",
+     "label": "yes"
+    },
+    {
+     "from": "m_body",
+     "to": "m_get",
+     "label": "no"
+    }
    ]
   }
  ],
@@ -487,28 +1195,105 @@
    "title": "Create a request",
    "caption": "c req -H 'Accept: json' get-user http://api/{id}",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "reader", "element": "k_reader"},
-    {"key": "exec", "element": "k_execute"},
-    {"key": "parser", "element": "k_parser"},
-    {"key": "cmd", "element": "k_cmd"},
-    {"key": "req", "element": "k_request"},
-    {"key": "vs", "element": "k_varstring"},
-    {"key": "db", "element": "c_db"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "reader",
+     "element": "k_reader"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "parser",
+     "element": "k_parser"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    },
+    {
+     "key": "req",
+     "element": "k_request"
+    },
+    {
+     "key": "vs",
+     "element": "k_varstring"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "reader", "label": "types the line, Enter"},
-    {"from": "reader", "to": "exec", "label": "input (main loop)"},
-    {"from": "exec", "to": "parser", "label": "parse_command(input)"},
-    {"from": "parser", "to": "exec", "label": "CreateRequest → args: GET from 'get-', header (Accept, json)", "reply": true},
-    {"from": "exec", "to": "cmd", "label": "create_request(args)"},
-    {"from": "cmd", "to": "req", "label": "Request::new(..).headers(..)"},
-    {"from": "req", "to": "vs", "label": "url and headers into VarStrings"},
-    {"from": "vs", "to": "req", "label": "url vars {id}", "reply": true},
-    {"from": "req", "to": "db", "label": "INSERT INTO requests (headers as JSON)"},
-    {"from": "db", "to": "req", "label": "ok", "reply": true},
-    {"from": "cmd", "to": "exec", "label": "Ok(())", "reply": true},
-    {"from": "exec", "to": "user", "label": "nothing printed; next prompt", "reply": true}
+    {
+     "from": "user",
+     "to": "reader",
+     "label": "types the line, Enter"
+    },
+    {
+     "from": "reader",
+     "to": "exec",
+     "label": "input (main loop)"
+    },
+    {
+     "from": "exec",
+     "to": "parser",
+     "label": "parse_command(input)"
+    },
+    {
+     "from": "parser",
+     "to": "exec",
+     "label": "CreateRequest → args: GET from 'get-', header (Accept, json)",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "create_request(args)"
+    },
+    {
+     "from": "cmd",
+     "to": "req",
+     "label": "Request::new(..).headers(..)"
+    },
+    {
+     "from": "req",
+     "to": "vs",
+     "label": "url and headers into VarStrings"
+    },
+    {
+     "from": "vs",
+     "to": "req",
+     "label": "url vars {id}",
+     "reply": true
+    },
+    {
+     "from": "req",
+     "to": "db",
+     "label": "INSERT INTO requests … ON CONFLICT(name) DO UPDATE (headers as JSON)"
+    },
+    {
+     "from": "db",
+     "to": "req",
+     "label": "ok",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "Ok(())",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "nothing printed; next prompt",
+     "reply": true
+    }
    ]
   },
   {
@@ -516,38 +1301,118 @@
    "title": "Create with a bad header",
    "caption": "c req -H nope foo http://x",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "reader", "element": "k_reader"},
-    {"key": "exec", "element": "k_execute"},
-    {"key": "parser", "element": "k_parser"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "reader",
+     "element": "k_reader"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "parser",
+     "element": "k_parser"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "reader", "label": "types the line, Enter"},
-    {"from": "reader", "to": "exec", "label": "input"},
-    {"from": "exec", "to": "parser", "label": "parse_command(input)"},
-    {"from": "parser", "to": "exec", "label": "InvalidValue('KEY: VALUE') at 'nope'", "reply": true},
-    {"from": "exec", "to": "user", "label": "caret under nope, then [!] invalid value 'nope'…", "reply": true}
+    {
+     "from": "user",
+     "to": "reader",
+     "label": "types the line, Enter"
+    },
+    {
+     "from": "reader",
+     "to": "exec",
+     "label": "input"
+    },
+    {
+     "from": "exec",
+     "to": "parser",
+     "label": "parse_command(input)"
+    },
+    {
+     "from": "parser",
+     "to": "exec",
+     "label": "InvalidValue('KEY: VALUE') at 'nope'",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "caret under nope, then [!] invalid value 'nope'…",
+     "reply": true
+    }
    ]
   },
   {
    "id": "f-create-dup",
-   "title": "Create with a taken name",
+   "title": "Replace a request",
    "caption": "c req get-user http://other, when get-user exists",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "exec", "element": "k_execute"},
-    {"key": "cmd", "element": "k_cmd"},
-    {"key": "req", "element": "k_request"},
-    {"key": "db", "element": "c_db"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    },
+    {
+     "key": "req",
+     "element": "k_request"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "exec", "label": "the line, parsed fine"},
-    {"from": "exec", "to": "cmd", "label": "create_request(args)"},
-    {"from": "cmd", "to": "req", "label": "build, save"},
-    {"from": "req", "to": "db", "label": "INSERT INTO requests"},
-    {"from": "db", "to": "req", "label": "UNIQUE constraint failed: requests.name", "reply": true},
-    {"from": "cmd", "to": "exec", "label": "Error::Db", "reply": true},
-    {"from": "exec", "to": "user", "label": "[!] DbError: …; the old request is unchanged", "reply": true}
+    {
+     "from": "user",
+     "to": "exec",
+     "label": "the line, parsed fine"
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "create_request(args)"
+    },
+    {
+     "from": "cmd",
+     "to": "req",
+     "label": "build, save"
+    },
+    {
+     "from": "req",
+     "to": "db",
+     "label": "INSERT … ON CONFLICT(name) DO UPDATE"
+    },
+    {
+     "from": "db",
+     "to": "req",
+     "label": "get-user's row overwritten",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "Ok(())",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "nothing printed; the old request is gone",
+     "reply": true
+    }
    ]
   },
   {
@@ -555,29 +1420,313 @@
    "title": "List requests",
    "caption": "p req user, with environment dev set",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "exec", "element": "k_execute"},
-    {"key": "parser", "element": "k_parser"},
-    {"key": "state", "element": "k_state"},
-    {"key": "cmd", "element": "k_cmd"},
-    {"key": "rows", "element": "k_rows"},
-    {"key": "db", "element": "c_db"},
-    {"key": "hl", "element": "k_highlight"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "parser",
+     "element": "k_parser"
+    },
+    {
+     "key": "state",
+     "element": "k_state"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    },
+    {
+     "key": "rows",
+     "element": "k_rows"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    },
+    {
+     "key": "hl",
+     "element": "k_highlight"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "exec", "label": "p req user, Enter"},
-    {"from": "exec", "to": "parser", "label": "parse_command(input)"},
-    {"from": "parser", "to": "exec", "label": "PrintRequests { filters: [user] }", "reply": true},
-    {"from": "exec", "to": "state", "label": "variables()"},
-    {"from": "state", "to": "db", "label": "SELECT DISTINCT name FROM variables WHERE env = 'dev'"},
-    {"from": "state", "to": "exec", "label": "names in dev (empty set if no env)", "reply": true},
-    {"from": "exec", "to": "cmd", "label": "get_requests(filters)"},
-    {"from": "cmd", "to": "rows", "label": "query_as_request!"},
-    {"from": "rows", "to": "db", "label": "SELECT * FROM requests"},
-    {"from": "rows", "to": "cmd", "label": "Requests; undecodable rows skipped with a stderr line", "reply": true},
-    {"from": "cmd", "to": "exec", "label": "names containing 'user'", "reply": true},
-    {"from": "exec", "to": "hl", "label": "rows, input_variables ⊆ dev names"},
-    {"from": "hl", "to": "user", "label": "table; ready names in green"}
+    {
+     "from": "user",
+     "to": "exec",
+     "label": "p req user, Enter"
+    },
+    {
+     "from": "exec",
+     "to": "parser",
+     "label": "parse_command(input)"
+    },
+    {
+     "from": "parser",
+     "to": "exec",
+     "label": "PrintRequests { filters: [user] }",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "state",
+     "label": "variables()"
+    },
+    {
+     "from": "state",
+     "to": "db",
+     "label": "SELECT DISTINCT name FROM variables WHERE env = 'dev'"
+    },
+    {
+     "from": "state",
+     "to": "exec",
+     "label": "names in dev (empty set if no env)",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "get_requests(filters)"
+    },
+    {
+     "from": "cmd",
+     "to": "rows",
+     "label": "query_as_request!"
+    },
+    {
+     "from": "rows",
+     "to": "db",
+     "label": "SELECT * FROM requests"
+    },
+    {
+     "from": "rows",
+     "to": "cmd",
+     "label": "Requests; undecodable rows skipped with a stderr line",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "names containing 'user'",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "hl",
+     "label": "rows, input_variables ⊆ dev names"
+    },
+    {
+     "from": "hl",
+     "to": "user",
+     "label": "table; ready names in green"
+    }
+   ]
+  },
+  {
+   "id": "f-run",
+   "title": "Send a request",
+   "caption": "run get-user, with environment dev setting id=7",
+   "participants": [
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "parser",
+     "element": "k_parser"
+    },
+    {
+     "key": "state",
+     "element": "k_state"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    },
+    {
+     "key": "rows",
+     "element": "k_rows"
+    },
+    {
+     "key": "req",
+     "element": "k_request"
+    },
+    {
+     "key": "vs",
+     "element": "k_varstring"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    },
+    {
+     "key": "api",
+     "element": "ext_http"
+    }
+   ],
+   "steps": [
+    {
+     "from": "user",
+     "to": "exec",
+     "label": "run get-user, Enter"
+    },
+    {
+     "from": "exec",
+     "to": "parser",
+     "label": "parse_command(input)"
+    },
+    {
+     "from": "parser",
+     "to": "exec",
+     "label": "RunRequest { name: get-user }",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "state",
+     "label": "variable_values()"
+    },
+    {
+     "from": "state",
+     "to": "db",
+     "label": "SELECT name, value FROM variables WHERE env = 'dev' ORDER BY id"
+    },
+    {
+     "from": "state",
+     "to": "exec",
+     "label": "{id: 7} (newest wins; empty if no env)",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "run_request(args, values)"
+    },
+    {
+     "from": "cmd",
+     "to": "rows",
+     "label": "query_as_request!"
+    },
+    {
+     "from": "rows",
+     "to": "db",
+     "label": "SELECT * FROM requests WHERE name = 'get-user'"
+    },
+    {
+     "from": "rows",
+     "to": "cmd",
+     "label": "the Request, or RequestNotFound",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "cmd",
+     "label": "every input variable has a value, else MissingVariables"
+    },
+    {
+     "from": "cmd",
+     "to": "req",
+     "label": "to_reqwest(client, values)"
+    },
+    {
+     "from": "req",
+     "to": "vs",
+     "label": "substitute url, headers, body"
+    },
+    {
+     "from": "req",
+     "to": "cmd",
+     "label": "GET http://api/7",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "api",
+     "label": "execute (30 s timeout)"
+    },
+    {
+     "from": "api",
+     "to": "cmd",
+     "label": "status, headers, body",
+     "reply": true
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "Exchange",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "> GET http://api/7, < 200 OK, headers dimmed, body (JSON pretty)",
+     "reply": true
+    }
+   ]
+  },
+  {
+   "id": "f-run-missing",
+   "title": "Send with a variable unset",
+   "caption": "run get-user, with no environment set",
+   "participants": [
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "state",
+     "element": "k_state"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    }
+   ],
+   "steps": [
+    {
+     "from": "user",
+     "to": "exec",
+     "label": "run get-user, Enter (parsed)"
+    },
+    {
+     "from": "exec",
+     "to": "state",
+     "label": "variable_values()"
+    },
+    {
+     "from": "state",
+     "to": "exec",
+     "label": "{} (no environment)",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "run_request(args, {})"
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "MissingVariables(\"id\")",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "[!] no value in this environment for: id; nothing sent",
+     "reply": true
+    }
    ]
   },
   {
@@ -585,67 +1734,187 @@
    "title": "Delete requests",
    "caption": "rm req get-user nope",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "exec", "element": "k_execute"},
-    {"key": "parser", "element": "k_parser"},
-    {"key": "cmd", "element": "k_cmd"},
-    {"key": "db", "element": "c_db"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "exec",
+     "element": "k_execute"
+    },
+    {
+     "key": "parser",
+     "element": "k_parser"
+    },
+    {
+     "key": "cmd",
+     "element": "k_cmd"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "exec", "label": "rm req get-user nope, Enter"},
-    {"from": "exec", "to": "parser", "label": "parse_command(input)"},
-    {"from": "parser", "to": "exec", "label": "DeleteRequests { names }", "reply": true},
-    {"from": "exec", "to": "cmd", "label": "delete_requests(names)"},
-    {"from": "cmd", "to": "db", "label": "DELETE FROM requests WHERE name = 'get-user'"},
-    {"from": "cmd", "to": "db", "label": "DELETE … WHERE name = 'nope' (0 rows, no error)"},
-    {"from": "cmd", "to": "exec", "label": "Ok(())", "reply": true},
-    {"from": "exec", "to": "user", "label": "nothing printed, either way", "reply": true}
+    {
+     "from": "user",
+     "to": "exec",
+     "label": "rm req get-user nope, Enter"
+    },
+    {
+     "from": "exec",
+     "to": "parser",
+     "label": "parse_command(input)"
+    },
+    {
+     "from": "parser",
+     "to": "exec",
+     "label": "DeleteRequests { names }",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "cmd",
+     "label": "delete_requests(names)"
+    },
+    {
+     "from": "cmd",
+     "to": "db",
+     "label": "DELETE FROM requests WHERE name = 'get-user'"
+    },
+    {
+     "from": "cmd",
+     "to": "db",
+     "label": "DELETE … WHERE name = 'nope' (0 rows)"
+    },
+    {
+     "from": "cmd",
+     "to": "user",
+     "label": "[!] No request with name: 'nope'"
+    },
+    {
+     "from": "cmd",
+     "to": "exec",
+     "label": "Ok(())",
+     "reply": true
+    },
+    {
+     "from": "exec",
+     "to": "user",
+     "label": "nothing more; get-user is gone",
+     "reply": true
+    }
    ]
   },
   {
    "id": "f-tab",
    "title": "Complete request names",
-   "caption": "c req delete-<Tab> when get-user and get-team exist; then rm req get-user <Tab>",
+   "caption": "c req delete-<Tab> when get-user and get-team exist; then rm req get-user <Tab>; then run <Tab>",
    "participants": [
-    {"key": "user", "element": "user"},
-    {"key": "reader", "element": "k_reader"},
-    {"key": "comp", "element": "k_completer"},
-    {"key": "db", "element": "c_db"}
+    {
+     "key": "user",
+     "element": "user"
+    },
+    {
+     "key": "reader",
+     "element": "k_reader"
+    },
+    {
+     "key": "comp",
+     "element": "k_completer"
+    },
+    {
+     "key": "db",
+     "element": "c_db"
+    }
    ],
    "steps": [
-    {"from": "user", "to": "reader", "label": "c req delete-<Tab>"},
-    {"from": "reader", "to": "comp", "label": "complete(line, pos)"},
-    {"from": "comp", "to": "db", "label": "SELECT name FROM requests WHERE name LIKE '%-%'"},
-    {"from": "db", "to": "comp", "label": "get-user, get-team", "reply": true},
-    {"from": "comp", "to": "reader", "label": "delete-user, delete-team (minus names that exist)", "reply": true},
-    {"from": "user", "to": "reader", "label": "rm req get-user <Tab>"},
-    {"from": "reader", "to": "comp", "label": "complete(line, pos)"},
-    {"from": "comp", "to": "db", "label": "SELECT name FROM requests"},
-    {"from": "comp", "to": "reader", "label": "get-team (get-user already typed)", "reply": true}
+    {
+     "from": "user",
+     "to": "reader",
+     "label": "c req delete-<Tab>"
+    },
+    {
+     "from": "reader",
+     "to": "comp",
+     "label": "complete(line, pos)"
+    },
+    {
+     "from": "comp",
+     "to": "db",
+     "label": "SELECT name FROM requests WHERE name LIKE '%-%'"
+    },
+    {
+     "from": "db",
+     "to": "comp",
+     "label": "get-user, get-team",
+     "reply": true
+    },
+    {
+     "from": "comp",
+     "to": "reader",
+     "label": "delete-user, delete-team (minus names that exist)",
+     "reply": true
+    },
+    {
+     "from": "user",
+     "to": "reader",
+     "label": "rm req get-user <Tab>"
+    },
+    {
+     "from": "reader",
+     "to": "comp",
+     "label": "complete(line, pos)"
+    },
+    {
+     "from": "comp",
+     "to": "db",
+     "label": "SELECT name FROM requests"
+    },
+    {
+     "from": "comp",
+     "to": "reader",
+     "label": "get-team (get-user already typed)",
+     "reply": true
+    },
+    {
+     "from": "user",
+     "to": "reader",
+     "label": "run <Tab>"
+    },
+    {
+     "from": "reader",
+     "to": "comp",
+     "label": "complete(line, pos)"
+    },
+    {
+     "from": "comp",
+     "to": "db",
+     "label": "SELECT name FROM requests"
+    },
+    {
+     "from": "comp",
+     "to": "reader",
+     "label": "get-team, get-user",
+     "reply": true
+    }
    ]
   }
  ],
  "findings": [
   {
    "kind": "gap",
-   "title": "Requests can't be sent",
-   "detail": "The crate doc promises to define and send HTTP requests, but no command sends one: reqwest is used only for its Method and Body types, VarString finds {variables} but nothing substitutes them, and the response-into-variable Action model is dead code. The lifecycle ends at Stored.",
-   "element": "s_sent",
-   "view": "code-lifecycle"
-  },
-  {
-   "kind": "gap",
-   "title": "A taken name fails with a raw database error",
-   "detail": "Request::save always INSERTs, with no conflict handling, so reusing a name prints [!] DbError: error returned from database: UNIQUE constraint failed: requests.name. There is no update or edit command either: changing a request means rm req, then c req again. Confirmed by running the REPL.",
-   "element": "s_dup",
-   "view": "code-lifecycle"
-  },
-  {
-   "kind": "gap",
-   "title": "No way to give a body",
-   "detail": "c req has no body argument or option, and the CreateRequest builder always sets body: None. The long help still says variables may be used in the body, and Request, RequestBody, the table and the decoder all handle one. Request::body_raw is #[expect(dead_code)]. Intended design: a curl-style -d, taking the body inline (-d 'body text') or from a file (-d @body.txt).",
-   "element": "k_parser",
+   "title": "run prints secret values",
+   "detail": "print_exchange echoes the URL and every header after substitution, so a variable made with c var --secret (an API token in a header, say) is printed in the > lines. The c var help says secret variables will not be printed to the screen.",
+   "element": "k_execute",
    "view": "components"
+  },
+  {
+   "kind": "gap",
+   "title": "A body can only be text",
+   "detail": "-d @FILE reads the file with read_to_string, so a binary file fails with could not read … (invalid UTF-8), and the body is stored as a var payload. RequestBody::Blob and Request::body_raw still have no REPL path.",
+   "element": "t_body",
+   "view": "code-data"
   },
   {
    "kind": "note",
@@ -653,13 +1922,6 @@
    "detail": "Method::from_bytes keeps the case and accepts extension methods, so -m get stores 'get' and -m PURGE stores PURGE: the user picks exactly what will be sent. Only a value that isn't an HTTP token (a space, say) is dropped, and the method then comes from the name.",
    "element": "m_typed",
    "view": "code-method"
-  },
-  {
-   "kind": "gap",
-   "title": "rm req is silent about names that don't exist",
-   "detail": "delete_requests runs one DELETE per name and ignores the row count, so rm req typo succeeds with no output, and rm req with no names does nothing. delete_variables prints [!] No variable with name or ID for the same mistake.",
-   "element": "k_cmd",
-   "view": "components"
   },
   {
    "kind": "note",
@@ -671,14 +1933,14 @@
   {
    "kind": "note",
    "title": "Ready is computed on every listing, not stored",
-   "detail": "p req colors a name green when every {variable} in its URL, headers and body is defined in the current environment. With no environment set the set of names is empty, so only requests without variables are green. Nothing about readiness is saved with the request.",
+   "detail": "p req colors a name green when every {variable} in its URL, headers and body is defined in the current environment. With no environment set the set of names is empty, so only requests without variables are green. Nothing about readiness is saved with the request. run checks the same set before sending and refuses with the missing names.",
    "element": "k_highlight",
    "view": "components"
   },
   {
    "kind": "note",
-   "title": "Undecodable rows vanish from listings",
-   "detail": "vec_into! skips any requests row that fails TryFrom<DbRequest> (bad headers JSON, unknown body_kind, invalid method) after printing Error converting DbObject into Object. p req and c var completion just leave it out; the row stays in the table and still blocks its name.",
+   "title": "Undecodable rows vanish from listings and run",
+   "detail": "vec_into! skips any requests row that fails TryFrom<DbRequest> (bad headers JSON, unknown body_kind, invalid method) after printing Error converting DbObject into Object. p req and c var completion just leave it out, and run says no request with name; the row stays in the table and is only replaced by c req with its name.",
    "element": "k_rows",
    "view": "components"
   },
@@ -687,6 +1949,27 @@
    "title": "Name completion suggests missing verbs for existing nouns",
    "detail": "Once a prefix like delete- is typed, Tab offers delete-<suffix> for each existing request's suffix that has no delete- request yet, nudging a CRUD set per resource. Before a dash it offers the eight verb prefixes, which also pick the method.",
    "element": "k_completer",
+   "view": "components"
+  },
+  {
+   "kind": "note",
+   "title": "A taken name replaces the request, silently",
+   "detail": "save upserts on the name, so c req with an existing name overwrites method, url, headers and body, with no prompt or message. This is the way to edit a request.",
+   "element": "s_dup",
+   "view": "code-lifecycle"
+  },
+  {
+   "kind": "note",
+   "title": "-d @FILE is read once, when the request is created",
+   "detail": "The file's contents are stored, not its path, so later edits to the file aren't sent until the request is created again. Its {variables} count toward readiness like an inline body.",
+   "element": "k_parser",
+   "view": "components"
+  },
+  {
+   "kind": "note",
+   "title": "Any status is a successful run",
+   "detail": "run prints a 404 or 500 like a 200. Only transport errors and the 30-second timeout fail, as [!] HTTPError.",
+   "element": "ext_http",
    "view": "components"
   }
  ]
