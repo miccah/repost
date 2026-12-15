@@ -6,7 +6,7 @@
     "summary": "Named values per environment, created with create variable, listed with print variables, scoped by set environment, filled into a request's {variables} when it's listed or run, masked when secret, and deleted with delete variables.",
     "state": "Rewrite in progress on refactor/rewrite: create, print, set env, delete, one request per value, and masking work; response-into-variable actions aren't wired in.",
     "repo": "miccah/repost",
-    "built_from": "0a2dc1e"
+    "built_from": "81b9f65"
   },
   "elements": {
     "user": {
@@ -103,7 +103,7 @@
       "name": "Cmd",
       "tech": "Rust",
       "blurb": "Inserts (resolving stand-ins), lists, deletes in the env; sends a request per value set.",
-      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. A value that is a stand-in, <code>*****#ID</code>, is swapped for the value of secret row ID of the same name, and saved as secret; if any doesn't resolve, nothing is saved (<code>SecretNotFound</code>). <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up ids with <code>(name = ?1 OR id = ?1)</code>, in the current environment when one is set, prints <code>[!] No variable with name or ID</code> (naming the environment) when none match, returns a failed lookup as the error, and deletes by id. <code>run_request</code> makes one value set per request with <code>value_sets</code>: as many as the longest list, the i-th values paired, shorter lists looping. For each it builds the request, and builds it again with markers for the secrets to get the masked sent lines (<code>masked_sent</code>), falling back to masking the secrets' text if that build fails.",
+      "desc": "<code>create_variable</code> saves one new <code>Variable</code> per ENV=VALUE pair. A value that is a stand-in, <code>*****#ID</code>, is swapped for the value of secret row ID of the same name, and saved as secret; if any doesn't resolve, nothing is saved (<code>SecretNotFound</code>). <code>get_variables</code> and <code>get_environments</code> read everything and keep names containing any filter. <code>delete_variables</code> looks up ids with <code>(name = ?1 OR id = ?1)</code>, in the current environment when one is set, prints <code>[!] No variable with name or ID</code> (naming the environment) when none match, returns a failed lookup as the error, and deletes by id. <code>run_request</code> makes one value set per request with <code>value_sets</code>: as many as the longest list, the i-th values paired, shorter lists looping. For each it builds the request, and builds it again with markers for the secrets to get the masked sent lines (<code>masked_sent</code>), masking the whole URL when a secret shapes it so the markers don't parse.",
       "refs": [
         "src/cmd/mod.rs#pub(crate) async fn create_variable",
         "src/cmd/mod.rs#pub(crate) async fn delete_variables",
@@ -386,7 +386,7 @@
     "v_masked": {
       "kind": "result",
       "name": "Printed as *****",
-      "blurb": "Sent as is. Masked where it was used in the URL and headers, encoded or not; in the response, wherever its text shows.",
+      "blurb": "Sent as is. Masked where it was used in the URL and headers, encoded or not (the whole URL if it shapes it); in the response, wherever its text shows.",
       "refs": [
         "src/cmd/mod.rs#fn masked_sent",
         "src/cmd/mod.rs#pub(crate) fn mask_secrets"
@@ -1815,13 +1815,6 @@
       "title": "source is always 'user'",
       "detail": "The source column and print variables's source column exist for response-into-variable actions, which aren't wired in, so every row says user.",
       "element": "k_parser",
-      "view": "components"
-    },
-    {
-      "kind": "gap",
-      "title": "A secret in the host is masked by its text",
-      "detail": "masked_sent rebuilds the request with a marker per secret. If that build fails where the real one didn't, say a secret is part of the host, run falls back to replacing the secret's text in the sent lines, so a form changed by encoding is printed in the clear again.",
-      "element": "k_cmd",
       "view": "components"
     },
     {
