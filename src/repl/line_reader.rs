@@ -370,11 +370,14 @@ impl CommandCompleter {
         matches: Matches,
     ) -> Result<Vec<SmartCompletion>> {
         let existing_names = typed_names(&matches, prefix);
+        // Only what delete variables would find: the current environment's.
+        let env = self.state.env.as_ref().map(|e| e.name.as_str());
         // A number is an ID: offer IDs, noting which variable each one is.
         if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
             return Ok(sqlx::query_as::<_, (i64, String, String)>(
-                "SELECT id, name, env FROM variables ORDER BY id",
+                "SELECT id, name, env FROM variables WHERE ?1 IS NULL OR env = ?1 ORDER BY id",
             )
+            .bind(env)
             .fetch_all(self.state.db.pool())
             .await?
             .into_iter()
@@ -384,15 +387,16 @@ impl CommandCompleter {
             })
             .collect());
         }
-        Ok(
-            sqlx::query_scalar::<_, String>("SELECT DISTINCT name FROM variables")
-                .fetch_all(self.state.db.pool())
-                .await?
-                .into_iter()
-                .filter(|s| !existing_names.contains(s))
-                .map(SmartCompletion::default)
-                .collect(),
+        Ok(sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT name FROM variables WHERE ?1 IS NULL OR env = ?1",
         )
+        .bind(env)
+        .fetch_all(self.state.db.pool())
+        .await?
+        .into_iter()
+        .filter(|s| !existing_names.contains(s))
+        .map(SmartCompletion::default)
+        .collect())
     }
 
     async fn set_workspace(&self, cursor: Expect) -> Result<Vec<SmartCompletion>> {
@@ -700,6 +704,17 @@ mod test {
             .complete("rm v 1", 6, &Context::new(&history))
             .expect("complete");
         assert_eq!(pairs[0].display, "1  token (dev)");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn delete_variables_in_the_environment() {
+        let (mut c, _) = completer().await;
+        add_var(&c, "token", "dev", "a").await;
+        add_var(&c, "id", "prod", "b").await;
+        c.state.env = Some("prod".into());
+        assert_eq!(complete(&c, "rm v "), ["id "]);
+        assert_eq!(complete(&c, "rm v 1"), Vec::<String>::new());
+        assert_eq!(complete(&c, "rm v 2"), ["2 "]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

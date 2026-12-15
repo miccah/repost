@@ -66,7 +66,10 @@ impl Repl {
             Command::CreateRequest(args) => cmd.create_request(args.try_into()?).await?,
             Command::CreateVariable(args) => cmd.create_variable(args.try_into()?).await?,
             Command::DeleteRequests(args) => cmd.delete_requests(args.into()).await?,
-            Command::DeleteVariables(args) => cmd.delete_variables(args.into()).await?,
+            Command::DeleteVariables(args) => {
+                cmd.delete_variables(args.into(), self.state.env.as_ref())
+                    .await?
+            }
             Command::RunRequest(args) => {
                 let values = self.state.variable_values().await?;
                 let exchange = cmd.run_request(args.into(), &values).await?;

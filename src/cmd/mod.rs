@@ -1,6 +1,6 @@
 use crate::db::{
     self,
-    models::{Request, Variable},
+    models::{Environment, Request, Variable},
     Db,
 };
 use crate::error::{Error, Result};
@@ -94,16 +94,31 @@ impl<'db> Cmd<'db> {
         Ok(())
     }
 
-    pub(crate) async fn delete_variables(&self, args: DeleteVariablesArgs) -> Result<()> {
+    /// Delete each variable named or numbered in `args`, only from `env`
+    /// when there is one.
+    pub(crate) async fn delete_variables(
+        &self,
+        args: DeleteVariablesArgs,
+        env: Option<&Environment>,
+    ) -> Result<()> {
         // TODO: display deleted variables
+        let env = env.map(|e| e.name.as_str());
         for name_or_id in args.name_or_ids.iter() {
-            let vars: Vec<i32> =
-                sqlx::query_scalar("SELECT id FROM variables WHERE name = ?1 OR id = ?1")
-                    .bind(name_or_id)
-                    .fetch_all(self.db.pool())
-                    .await?;
+            let vars: Vec<i32> = sqlx::query_scalar(
+                "SELECT id FROM variables
+                    WHERE (name = ?1 OR id = ?1) AND (?2 IS NULL OR env = ?2)",
+            )
+            .bind(name_or_id)
+            .bind(env)
+            .fetch_all(self.db.pool())
+            .await?;
             if vars.is_empty() {
-                eprintln!("[!] No variable with name or ID: '{}'", name_or_id);
+                match env {
+                    Some(env) => eprintln!(
+                        "[!] No variable with name or ID in environment '{env}': '{name_or_id}'"
+                    ),
+                    None => eprintln!("[!] No variable with name or ID: '{name_or_id}'"),
+                }
                 continue;
             }
             sqlx::query(&format!(
@@ -298,8 +313,44 @@ mod test {
         let args = DeleteVariablesArgs {
             name_or_ids: vec![String::from("token")],
         };
-        let err = Cmd::new(&db).delete_variables(args).await;
+        let err = Cmd::new(&db).delete_variables(args, None).await;
         assert!(matches!(err, Err(Error::Db(_))), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn delete_variables_in_the_environment() {
+        let db = Db::new_isolated().await;
+        let cmd = Cmd::new(&db);
+        for (name, env) in [("token", "dev"), ("token", "prod"), ("id", "prod")] {
+            Variable::new(name, env, "1", false, "user")
+                .save(db.pool())
+                .await
+                .expect("save variable");
+        }
+        let remaining = || async {
+            let rows: Vec<(String, String)> =
+                sqlx::query_as("SELECT name, env FROM variables ORDER BY id")
+                    .fetch_all(db.pool())
+                    .await
+                    .expect("select");
+            rows
+        };
+        let delete = |names: &[&str]| DeleteVariablesArgs {
+            name_or_ids: names.iter().map(|n| n.to_string()).collect(),
+        };
+        let row = |n: &str, e: &str| (n.to_string(), e.to_string());
+
+        // id 3 is in prod, so dev leaves it alone.
+        let dev = Environment::from("dev");
+        cmd.delete_variables(delete(&["token", "3"]), Some(&dev))
+            .await
+            .expect("delete in dev");
+        assert_eq!(remaining().await, [row("token", "prod"), row("id", "prod")]);
+
+        cmd.delete_variables(delete(&["token"]), None)
+            .await
+            .expect("delete everywhere");
+        assert_eq!(remaining().await, [row("id", "prod")]);
     }
 
     /// Serve one HTTP exchange on a local port: return the request it got
