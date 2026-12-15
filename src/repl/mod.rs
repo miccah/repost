@@ -67,8 +67,11 @@ impl Repl {
             Command::CreateVariable(args) => cmd.create_variable(args.try_into()?).await?,
             Command::DeleteRequests(args) => cmd.delete_requests(args.into()).await?,
             Command::DeleteVariables(args) => {
-                cmd.delete_variables(args.into(), self.state.env.as_ref())
-                    .await?
+                let deleted = cmd
+                    .delete_variables(args.into(), self.state.env.as_ref())
+                    .await;
+                self.state.forget_missing_environment().await?;
+                deleted?
             }
             Command::RunRequest(args) => {
                 let values = self.state.variable_values().await?;

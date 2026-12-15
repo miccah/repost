@@ -50,6 +50,17 @@ impl ReplState {
                 Db::new(path.to_string_lossy()).await?
             }
         };
+        self.forget_missing_environment().await
+    }
+
+    /// Unset the environment if no variable has it anymore, as after
+    /// deleting its last one or switching to a workspace without it.
+    pub(super) async fn forget_missing_environment(&mut self) -> Result<()> {
+        if let Some(env) = &self.env {
+            if !self.has_environment(env).await? {
+                self.env = None;
+            }
+        }
         Ok(())
     }
 
@@ -167,5 +178,44 @@ mod test {
         let err = state.set_environment(Some("nope".into())).await;
         assert!(err.is_err());
         assert_eq!(state.env, Some("dev".into()), "unchanged on error");
+    }
+
+    #[tokio::test]
+    async fn environment_goes_with_its_last_variable() {
+        let mut state = state().await;
+        for env in ["dev", "prod"] {
+            Variable::new("token", env, "abc", false, "user")
+                .save(state.db.pool())
+                .await
+                .expect("save variable");
+        }
+        state.env = Some("dev".into());
+        state.forget_missing_environment().await.expect("check");
+        assert_eq!(state.env, Some("dev".into()));
+
+        sqlx::query("DELETE FROM variables WHERE env = 'dev'")
+            .execute(state.db.pool())
+            .await
+            .expect("delete");
+        state.forget_missing_environment().await.expect("check");
+        assert_eq!(state.env, None);
+    }
+
+    #[tokio::test]
+    async fn environment_goes_with_the_workspace() {
+        let dir = std::env::temp_dir().join(format!("repost-ws-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("make dir");
+        let mut state = state().await;
+        state.conf.data_dir = dir.clone();
+        Variable::new("token", "dev", "abc", false, "user")
+            .save(state.db.pool())
+            .await
+            .expect("save variable");
+        state.env = Some("dev".into());
+
+        let switched = state.set_workspace(Some("empty".into())).await;
+        std::fs::remove_dir_all(&dir).expect("remove dir");
+        switched.expect("set workspace");
+        assert_eq!(state.env, None);
     }
 }
