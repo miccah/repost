@@ -101,8 +101,7 @@ impl<'db> Cmd<'db> {
                 sqlx::query_scalar("SELECT id FROM variables WHERE name = ?1 OR id = ?1")
                     .bind(name_or_id)
                     .fetch_all(self.db.pool())
-                    .await
-                    .unwrap_or_else(|_| Vec::new());
+                    .await?;
             if vars.is_empty() {
                 eprintln!("[!] No variable with name or ID: '{}'", name_or_id);
                 continue;
@@ -290,6 +289,17 @@ mod test {
             .await
             .expect("get environments");
         assert_eq!(envs, ["prod"]);
+    }
+
+    #[tokio::test]
+    async fn delete_variables_reports_db_errors() {
+        let db = Db::new_isolated().await;
+        db.pool().close().await;
+        let args = DeleteVariablesArgs {
+            name_or_ids: vec![String::from("token")],
+        };
+        let err = Cmd::new(&db).delete_variables(args).await;
+        assert!(matches!(err, Err(Error::Db(_))), "{err:?}");
     }
 
     /// Serve one HTTP exchange on a local port: return the request it got
